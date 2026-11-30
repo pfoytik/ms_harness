@@ -1,0 +1,76 @@
+{
+  "project": {
+    "name": "Bayesian Attack Network Demo \u2014 bounded log-odds LHS seed 202",
+    "created": "2026-11-29",
+    "description": "Bounded-realism 2000-scenario LHS replicate, seed 202, fixed tau=25."
+  },
+  "tool": {
+    "name": "Bayesian Attack Network Sampler",
+    "version": "1.0",
+    "domain": "cybersecurity resilience",
+    "description": "Monte Carlo sampling of a Bayesian network representing attack paths through a cyber-physical system. Each node is an attack step; edge probabilities determine how likely an attacker traverses each path. Overall System Resilience measures the fraction of runs where the attacker fails to reach any exit node.",
+    "adapter": "bayes_sampler",
+    "adapter_config": {
+      "network_template": "tools/bayes_sampler/nets/net_local_02.json",
+      "n_samples_per_run": 1000,
+      "perturbation": {
+        "mode": "log_odds_shift",
+        "enabled": true,
+        "max_abs_logit": 1.0
+      }
+    }
+  },
+  "inputs": {
+    "discovery": "dynamic",
+    "description": "Each input is a shared additive log-odds shift for one node, applied to the existing CPT. Zero reproduces the original network.",
+    "range": [
+      -1.0,
+      1.0
+    ],
+    "nominal": 0.0,
+    "sme_notes": "Bounded-realism run: the nominal CPT is preserved and scenario inputs perturb node-level compromise odds. Entry nodes and exits remain lower/higher according to the original CPT rather than being sampled uniformly."
+  },
+  "outputs": [
+    {
+      "id": "overall_system_resilience",
+      "description": "Percentage of Monte Carlo runs where no exit node was compromised (0=attacker always wins, 100=defender always wins)",
+      "type": "float",
+      "range": [
+        0,
+        100
+      ],
+      "higher_is_better": true
+    }
+  ],
+  "objective": {
+    "critical_metric": "overall_system_resilience",
+    "critical_direction": "below",
+    "critical_threshold_quantile": 0.5,
+    "surprise_definition": "Critical attacker success: overall resilience <= 25%, i.e. attacker succeeds in >=75% of Monte Carlo runs.",
+    "element_potential": "paths_to_exit",
+    "sme_context": "Large degradation of segments closer to end nodes is more likely to cause critical scenarios. This run uses bounded perturbations of the original conditional probabilities rather than independent uniform node probabilities.",
+    "critical_threshold": 25.0
+  },
+  "sampling": {
+    "initial_n": 2000,
+    "sweep_budget": 1000,
+    "min_box_support": 30,
+    "alpha": 0.05,
+    "followup_fraction": 0.4,
+    "lambda_schedule": [
+      [
+        1.0,
+        0.0
+      ],
+      [
+        0.5,
+        1.0
+      ],
+      [
+        0.25,
+        1.5
+      ]
+    ],
+    "seed": 202
+  }
+}

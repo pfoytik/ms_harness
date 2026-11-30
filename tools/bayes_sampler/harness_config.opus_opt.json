@@ -1,0 +1,70 @@
+{
+  "project": {
+    "name": "Bayesian Attack Network Demo \u2014 net_local_02 (Opus-Optimized)",
+    "created": "2026-11-29",
+    "description": "Local setup on Kyla machine: bundled sampler + bundled net_local_02 network. Using Opus 5.5's targeted hypotheses."
+  },
+  "tool": {
+    "name": "Bayesian Attack Network Sampler",
+    "version": "1.0",
+    "domain": "cybersecurity resilience",
+    "description": "Monte Carlo sampling of a Bayesian network representing attack paths through a cyber-physical system. Each node is an attack step; edge probabilities determine how likely an attacker traverses each path. Overall System Resilience measures the fraction of runs where the attacker fails to reach any exit node.",
+    "adapter": "bayes_sampler",
+    "adapter_config": {
+      "network_template": "tools/bayes_sampler/nets/net_local_02.json",
+      "n_samples_per_run": 1000
+    }
+  },
+  "inputs": {
+    "discovery": "dynamic",
+    "description": "Node yes-probabilities discovered from network_template at runtime",
+    "range": [
+      0.01,
+      0.99
+    ],
+    "nominal": 0.5,
+    "sme_notes": "Testing Opus 5.5's 'low-exit' hypothesis. Entry nodes and lateral movement nodes are expected to be moderate while bottlenecks are suppressed."
+  },
+  "outputs": [
+    {
+      "id": "overall_system_resilience",
+      "description": "Percentage of Monte Carlo runs where no exit node was compromised (0=attacker always wins, 100=defender always wins)",
+      "type": "float",
+      "range": [
+        0,
+        100
+      ],
+      "higher_is_better": true
+    }
+  ],
+  "objective": {
+    "critical_metric": "overall_system_resilience",
+    "critical_direction": "below",
+    "critical_threshold_quantile": 0.5,
+    "critical_threshold": 10.0,
+    "surprise_definition": "Critical attacker success (resilience < 10%) achieved when primary exits are suppressed (w33, w34 low), forcing the attacker to find structural shortcuts (like Node 32).",
+    "element_potential": "paths_to_exit",
+    "sme_context": "Opus 5.5 flagged Node 32 as a structural shortcut misranked by the potential metric. We are testing if this shortcut can drive criticality even when exits are hardened."
+  },
+  "sampling": {
+    "initial_n": 1000,
+    "sweep_budget": 1000,
+    "min_box_support": 30,
+    "alpha": 0.05,
+    "followup_fraction": 0.4,
+    "lambda_schedule": [
+      [
+        1.0,
+        0.0
+      ],
+      [
+        0.5,
+        0.75
+      ],
+      [
+        0.25,
+        1.0
+      ]
+    ]
+  }
+}
