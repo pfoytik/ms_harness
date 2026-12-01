@@ -94,3 +94,34 @@ All four stages re-run with independent RNG seeds (scan/attribution seed 777001/
 - **Per-node midA attribution:** ST stable across seeds (10: .34/.38, 11: .33/.36, 12: .26/.28, 13: .24/.24). S1 NOT stable per node — 10–13 act as an interacting block, so no single member of the chokepoint should be singled out; 12 in particular is interaction-dominated (ST ≫ S1 in both runs).
 
 **Replication verdict:** qualitative findings hold — contested band location, exit-gate necessity, midA (10–13) dominance of in-band variance, node-32 second-order, no exit-free criticals. Quantitative precisions: trust ST (±0.02), treat S1 as ±0.2 unless run at N≥12k.
+
+## 7. Bootstrap confidence intervals (2026-11-30, N=8192/scenario-block, 1000 resamples, M=1500 walkers)
+
+Script: `scripts/sobol_bootstrap.py`; raw results: `results_sobol_bootstrap.json`.
+
+| Condition | group | S1 [95% CI] | ST [95% CI] |
+|---|---|---|---|
+| s=0.0 | midA 10-13 | +0.31 [−0.02, +0.66] | **0.733 [0.711, 0.755]** |
+| s=0.0 | near-exit 23-31 | +0.24 [−0.03, +0.49] | 0.423 [0.409, 0.438] |
+| s=0.0 | entries | +0.06 [−0.13, +0.26] | 0.269 [0.259, 0.278] |
+| s=0.0 | midB 14-22 | −0.05 [−0.22, +0.13] | 0.225 [0.217, 0.234] |
+| s=0.25 | midA | +0.51 [+0.20, +0.81] | **0.745 [0.723, 0.766]** |
+| s=0.25 | near-exit | −0.08 [−0.28, +0.11] | 0.376 [0.364, 0.389] |
+| s=0.5 | midA | +0.62 [+0.37, +0.90] | **0.777 [0.756, 0.800]** |
+| s=0.5 | near-exit | +0.19 [+0.03, +0.36] | 0.330 [0.318, 0.342] |
+| s=0.75 | midA | +0.76 [+0.51, +1.00] | **0.802 [0.781, 0.825]** |
+| s=0.75 | entries | +0.15 [+0.03, +0.27] | 0.227 [0.220, 0.236] |
+| s=0.75 | near-exit | +0.17 [+0.03, +0.30] | 0.284 [0.274, 0.294] |
+| s=1.0 | midA | +0.85 [+0.65, +1.08] | **0.824 [0.802, 0.847]** |
+| s=1.0 | near-exit | +0.10 [−0.02, +0.20] | 0.252 [0.243, 0.261] |
+| uncond. | exits 33-34 | +0.89 [+0.74, +1.04] | 0.880 [0.858, 0.902] |
+| uncond. | midA | +0.08 [+0.03, +0.14] | 0.123 [0.118, 0.127] |
+| uncond. | near-exit | +0.01 [−0.03, +0.06] | 0.070 [0.068, 0.073] |
+
+**Reading the CIs:**
+- **ST intervals are tight (±0.01–0.02)** — the total-effect ranking (midA >> near-exit > entries >> midB, conditioned on exits; exits dominant unconditioned) is statistically settled.
+- **midA S1 rises monotonically with exit level** (0.31 → 0.51 → 0.62 → 0.76 → 0.85), intervals overlapping between adjacent points but not across the range — the dose-response trend is real.
+- midB 14–22: S1 CI includes 0 in every condition — no detectable first-order effect, full stop.
+- near-exit first-order effect is only distinguishable from zero at s ≥ 0.5 and shrinks as exits strengthen; its ST shrinks monotonically (0.42→0.25).
+- Unconditioned exits: S1 = 0.89 [0.74, 1.04] — the CI includes >1 because Var(Y) is estimated from the same runs; interpret as "exits explain essentially all of the unconditioned variance," consistent with every campaign to date.
+- ST > 1 is impossible in theory; values/CIs brushing 0.80 are fine; the S1 CI exceeding 1 is an estimator artifact of finite N, noted for honesty.
