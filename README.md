@@ -24,7 +24,7 @@ harness_config.json          ← describes the tool, inputs, outputs, and object
         │
         ├── Planner       — designs LHS and targeted sweep batches
         ├── Runner        — executes scenarios via run_model.sh
-        ├── Analyzer      — PRIM: finds surprising critical region
+        ├── Analyzer      — PRIM and Sobol: finds surprising critical regions
         └── Conversation  — Claude interprets findings, proposes next sweep
         │
         ▼
@@ -445,9 +445,11 @@ ms_harness/
 │   ├── planner.py          LHS and targeted sweep design
 │   ├── runner.py           Batch execution with progress display
 │   ├── analyzer.py         PRIM analysis and metrics
+│   ├── sobol.py            Sobol sensitivity analysis
 │   └── conversation.py     Claude API via httpx, AI preamble, manual mode
 ├── docs/
 │   ├── related_work_and_gap.md
+│   ├── TWO_PHASE_STRATEGY.md       Two-phase critical scenario discovery strategy
 │   ├── case_study_sme_context_bayes_sampler.md   SME-context case study
 │   └── case_study_data/    Case-study config, scenario CSV, AI prompts, analysis script
 ├── db/
