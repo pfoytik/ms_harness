@@ -191,3 +191,14 @@ def db_summary(db_path: str) -> dict:
         "scenarios_pending": n_pending,
         "findings": n_findings,
     }
+
+
+def latest_sweep_of_type(db_path: str, sweep_type: str):
+    """Return the sweep_id of the most recent sweep of the given type, or None."""
+    conn = _connect(db_path)
+    row = conn.execute(
+        "SELECT sweep_id FROM sweeps WHERE sweep_type=? ORDER BY sweep_id DESC LIMIT 1",
+        (sweep_type,),
+    ).fetchone()
+    conn.close()
+    return row[0] if row else None

@@ -69,6 +69,8 @@ def _call_claude(messages: list, system: str = None, model: str = DEFAULT_MODEL)
     if not api_key:
         raise EnvironmentError("ANTHROPIC_API_KEY not set")
 
+    max_tokens = int(os.environ.get("HARNESS_MAX_TOKENS", "4096"))
+    timeout_s = float(os.environ.get("HARNESS_TIMEOUT", "90"))
     openai_format = os.environ.get("HARNESS_API_FORMAT", "anthropic").lower() == "openai"
 
     if openai_format:
@@ -77,18 +79,18 @@ def _call_claude(messages: list, system: str = None, model: str = DEFAULT_MODEL)
             msgs = [{"role": "system", "content": system}] + messages
         else:
             msgs = messages
-        payload = {"model": model, "max_tokens": 4096, "messages": msgs}
+        payload = {"model": model, "max_tokens": max_tokens, "messages": msgs}
         resp = httpx.post(
             url,
             headers={"Authorization": f"Bearer {api_key}", "content-type": "application/json"},
             json=payload,
-            timeout=90,
+            timeout=timeout_s,
         )
         resp.raise_for_status()
         return resp.json()["choices"][0]["message"]["content"]
     else:
         url = os.environ.get("HARNESS_API_URL", ANTHROPIC_API_URL)
-        payload = {"model": model, "max_tokens": 4096, "messages": messages}
+        payload = {"model": model, "max_tokens": max_tokens, "messages": messages}
         if system:
             payload["system"] = system
         resp = httpx.post(
@@ -99,7 +101,7 @@ def _call_claude(messages: list, system: str = None, model: str = DEFAULT_MODEL)
                 "content-type": "application/json",
             },
             json=payload,
-            timeout=90,
+            timeout=timeout_s,
         )
         resp.raise_for_status()
         return resp.json()["content"][0]["text"]

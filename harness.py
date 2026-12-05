@@ -4,6 +4,7 @@ MS Harness — AI-assisted critical scenario discovery for M&S tools.
 
 Commands:
   run     Run a sweep campaign (LHS → analyze → targeted follow-up loop)
+  sobol   Run a Saltelli/Sobol' ensemble and report variance-based indices
   status  Show DB summary for a project
   chat    Open a conversation about current findings
   new     Start onboarding conversation to generate a new config (requires API key)
@@ -32,6 +33,7 @@ from rich.text import Text
 sys.path.insert(0, str(Path(__file__).parent))
 
 from core import store, planner, runner, analyzer
+from core import sobol as sobol_mod
 from core.conversation import (
     OnboardingSession,
     interpret_findings, propose_next_sweep,
@@ -157,6 +159,34 @@ def _print_findings(report: dict) -> None:
         console.print(st)
 
 
+def _print_sobol(report: dict) -> None:
+    console.print()
+    console.print(Panel(
+        f"[bold]Sobol' indices — sweep {report['sweep_id']}[/bold]\n"
+        f"metric: {report['metric']}   scenarios: {report['n_total']} "
+        f"(N={report['n_base']}, D={report['D']})   Var(Y) = {report['var_output']:.3f}   "
+        f"bootstrap: {report['bootstrap']}",
+        style="cyan", box=rbox.ROUNDED,
+    ))
+    t = Table(show_header=True, header_style="bold magenta", box=rbox.SIMPLE)
+    t.add_column("Parameter")
+    t.add_column("S1", justify="right")
+    t.add_column("S1 95% CI", justify="right")
+    t.add_column("ST", justify="right")
+    t.add_column("ST 95% CI", justify="right")
+    for row in report["indices"]:
+        st_style = "bold" if row["st_lo"] > 0.05 else "dim"
+        t.add_row(
+            str(row["parameter"]),
+            f"{row['s1']:+.3f}",
+            f"[{row['s1_lo']:+.3f}, {row['s1_hi']:+.3f}]",
+            f"[{st_style}]{row['st']:.3f}[/]",
+            f"[{row['st_lo']:.3f}, {row['st_hi']:.3f}]",
+        )
+    console.print(t)
+    console.print("[dim]Sorted by total-order index (ST). S1 = first-order effect, "
+                  "ST = S1 + all interactions. ST CI excluding 0 ⇒ the input matters.[/dim]")
+
 def _ai_interpret(report: dict, config: dict, db: str, final: bool) -> dict | None:
     """Call Claude for findings interpretation (+ next-sweep proposal unless final).
     Both outputs are stored in the DB. Returns the proposal or None."""
@@ -219,13 +249,18 @@ def run(config, db, sweeps, no_ai, yes):
     input_specs = _load_input_specs(cfg)
     box_constraints = {}  # grows with each targeted sweep
 
+    base_seed = cfg.get("sampling", {}).get("seed")
+    if base_seed is not None:
+        base_seed = int(base_seed)
+
     for sweep_num in range(1, sweeps + 1):
         l1, l2 = _lambda_for_sweep(cfg, sweep_num)
+        seed = None if base_seed is None else base_seed + sweep_num * 1000
         # Design sweep
         if sweep_num == 1:
             n = cfg["sampling"]["initial_n"]
             sweep_type = "lhs"
-            scenarios  = planner.lhs_sweep(input_specs, n)
+            scenarios  = planner.lhs_sweep(input_specs, n, seed=seed)
             console.print(Panel(
                 f"[bold]Sweep {sweep_num} of {sweeps}[/bold]  —  Initial LHS  (N={n})\n"
                 f"Purpose: establish baseline distribution and element potentials\n"
@@ -237,7 +272,7 @@ def run(config, db, sweeps, no_ai, yes):
         else:
             n = planner.followup_budget(cfg, sweep_num)
             sweep_type = "targeted"
-            scenarios  = planner.targeted_sweep(input_specs, box_constraints, n)
+            scenarios  = planner.targeted_sweep(input_specs, box_constraints, n, seed=seed)
             console.print(Panel(
                 f"[bold]Sweep {sweep_num} of {sweeps}[/bold]  —  Targeted follow-up  (N={n})\n"
                 f"Focus: {len(box_constraints)} constrained parameter(s)\n"
@@ -347,6 +382,71 @@ def status(config, db):
         console.print("\n[bold]Latest findings:[/bold]")
         _print_findings(finding)
 
+
+@cli.command()
+@click.option("--config", required=True, help="Path to harness_config.json")
+@click.option("--db",     required=True, help="SQLite samples DB; a bare filename is looked up in db/")
+@click.option("--n", "n_base", default=128, show_default=True,
+              help="Base sample size (rounded up to a power of 2). Total scenarios = n × (D+2). "
+                   "Use ≥128 for meaningful indices; ≥256 recommended.")
+@click.option("--bootstrap", default=1000, show_default=True,
+              help="Bootstrap resamples for 95% CIs on the indices.")
+@click.option("--seed", default=42, show_default=True, help="Seed for the Sobol' sequence.")
+@click.option("--analyze-only", is_flag=True,
+              help="Skip running; re-analyze the latest sobol sweep in this DB.")
+def sobol(config, db, n_base, bootstrap, seed, analyze_only):
+    """Run a Saltelli/Sobol' ensemble and report variance-based sensitivity indices.
+
+    Sobol' indices are distribution-dependent: they describe the input ensemble
+    defined by this config's parameter ranges (e.g. the bounded log-odds ranges
+    for the bounded_logodds_25 config), not universal truths about the model.
+   """
+    db = _resolve_db(db)
+    console.print(BANNER)
+    cfg = _load_config(config)
+    store.init_db(db)
+    metric = cfg["objective"]["critical_metric"]
+
+    if analyze_only:
+        sweep_id = store.latest_sweep_of_type(db, "sobol")
+        if sweep_id is None:
+            console.print("[red]No sobol sweep found in this DB.[/red]")
+            sys.exit(1)
+        console.print(f"[cyan]Re-analyzing sobol sweep {sweep_id}...[/cyan]")
+    else:
+        console.print("[cyan]Running smoke test...[/cyan]")
+        result = runner.smoke_test(cfg)
+        if not result["ok"]:
+            console.print(f"[red]✗ Smoke test failed:[/red] {result['error']}")
+            sys.exit(1)
+        console.print(f"[green]✓ Smoke test passed[/green]  ({result['n_inputs']} inputs)\n")
+        input_specs = _load_input_specs(cfg)
+        scenarios, meta = sobol_mod.saltelli_matrices(input_specs, n_base, seed)
+        console.print(Panel(
+            f"[bold]Sobol' ensemble[/bold]   D = {meta['D']} parameters\n"
+            f"N = {meta['n_base']}  →  {meta['n_total']} scenarios (A + B + D×AB)\n"
+            f"metric: {metric}   bootstrap: {bootstrap}",
+            style="blue",
+        ))
+        sweep_id = store.create_sweep(
+            db, "sobol", meta["n_total"],
+            notes=json.dumps({"sobol": meta, "metric": metric, "seed": seed}))
+        n_ok = runner.run_batch(cfg, scenarios, sweep_id, db)
+        store.complete_sweep(db, sweep_id, n_ok)
+        console.print(f"\n[green]✓ {n_ok}/{meta['n_total']} scenarios complete[/green]")
+        if n_ok != meta["n_total"]:
+            console.print("[yellow]Incomplete ensemble — indices need the full A/B/AB matrix. "
+                          "Fix the failures, then re-run with --analyze-only.[/yellow]")
+            sys.exit(1)
+
+    report = sobol_mod.analyze_sweep(db, sweep_id, metric, bootstrap=bootstrap, seed=12345)
+    if "error" in report:
+        console.print(f"[red]{report['error']}[/red]")
+        sys.exit(1)
+    _print_sobol(report)
+    store.save_finding(db, sweep_id, report)
+    console.print("\n[dim]Finding saved. Note: Sobol' indices describe THIS ensemble "
+                  "(config input ranges), not universal model behavior.[/dim]")
 
 @cli.command()
 @click.option("--config", required=True, help="Path to harness_config.json")

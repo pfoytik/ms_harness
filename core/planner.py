@@ -50,6 +50,12 @@ def targeted_sweep(input_specs: list[dict], box: dict, n: int, seed: int = None)
                 hi = hi_b if hi_b is not None else full_hi
                 lo = max(lo, full_lo)
                 hi = min(hi, full_hi)
+                # AI-proposed boxes may contain inverted or empty ranges; sanitize
+                # (swap inverted bounds, drop empty ranges) instead of crashing.
+                if lo > hi:
+                    lo, hi = min(lo, hi), max(lo, hi)
+                if lo >= hi:
+                    lo, hi = full_lo, full_hi
             else:
                 lo, hi = full_lo, full_hi
             s[pid] = float(rng.uniform(lo, hi))
