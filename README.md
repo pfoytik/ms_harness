@@ -272,6 +272,8 @@ With `sme`, a critical scenario scores as surprising when the SME's expected dri
 
 ## Connecting a New Tool
 
+> **Full guide:** see [`docs/TOOL_INTEGRATION.md`](docs/TOOL_INTEGRATION.md) — adapter contract details, config walkthrough, the verification ladder, performance guidance, and worked NS-3 / SUMO / power-grid sketches.
+
 To wire in a new M&S tool, create a directory under `tools/` and write three files.
 
 ```
@@ -482,6 +484,7 @@ ms_harness/
 │   ├── related_work_and_gap.md
 │   ├── TWO_PHASE_STRATEGY.md       Two-phase critical scenario discovery strategy
 │   ├── MORRIS_SCREENING.md         Morris screening — method, integration, validation
+│   ├── TOOL_INTEGRATION.md         Guide to wiring up a new M&S tool (adapter contract, config, verification)
 │   ├── case_study_sme_context_bayes_sampler.md   SME-context case study
 │   └── case_study_data/    Case-study config, scenario CSV, AI prompts, analysis script
 ├── db/
