@@ -124,6 +124,8 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 | Command | Purpose |
 |---|---|
 | `run`    | Run a sweep campaign: LHS → analyze → targeted follow-up loop |
+| `sobol`  | Saltelli/Sobol' ensemble → variance-based sensitivity indices with bootstrap CIs |
+| `screen` | Morris (elementary effects) screening — which inputs are worth Sobol/PRIM |
 | `status` | Show DB summary and latest findings |
 | `chat`   | Open AI conversation about current results |
 | `new`    | Onboarding conversation to generate a new config (requires API key) |
@@ -149,6 +151,34 @@ python harness.py run \
 ```
 
 ---
+
+### Parallel execution
+
+All scenario-running commands (`run`, `sobol`, `screen`) accept:
+
+- `--workers N` — run N simulations concurrently (default: `min(16, cpu_count)`; `1` = sequential). Scenario IDs are assigned in design order before dispatch, so Sobol/Morris analysis is unaffected. Simulation subprocesses are independent; SQLite writes happen on the main thread.
+- `--timeout SECONDS` — per-scenario wall-clock limit (default 120). Raise this for slow simulators (e.g. NS-3/SUMO runs of minutes).
+
+### `screen` — Morris elementary-effects screening
+
+For models with more inputs than Sobol' can afford, screen first. Builds `r`
+Morris trajectories over a `levels`-level grid (Campolongo-optimized), runs them,
+and reports per input:
+
+- **μ\*** — mean |elementary effect|: overall influence (sorted, bootstrap 95% CI)
+- **σ / σ/μ\*** — non-monotonicity / interaction strength
+- **keep-set** — inputs whose μ* CI excludes 0 (review manually; on dense models
+  everything may pass — use the ranking, not the cut)
+
+```bash
+python harness.py screen --config <cfg> --db <db>     --trajectories 20 --levels 4 --seed 42 --workers 16
+python harness.py screen --config <cfg> --db <db> --analyze-only   # re-analyze without re-running
+```
+
+Cost is `r × (D+1)` model runs — e.g. 20 × 35 = 700 runs, vs ~4,600+ for Sobol' at D=34.
+Validated on `net_local_02` (exits dominate; node 26 outranks all near-exit siblings).
+Screening is not attribution — confirm survivors with `sobol` and `run`.
+See [`docs/MORRIS_SCREENING.md`](docs/MORRIS_SCREENING.md) for method details and validation results.
 
 ## Configuration (`harness_config.json`)
 
@@ -443,13 +473,15 @@ ms_harness/
 ├── core/
 │   ├── store.py            Tool-agnostic SQLite interface
 │   ├── planner.py          LHS and targeted sweep design
-│   ├── runner.py           Batch execution with progress display
+│   ├── runner.py           Batch execution (parallel subprocesses; --workers/--timeout)
 │   ├── analyzer.py         PRIM analysis and metrics
-│   ├── sobol.py            Sobol sensitivity analysis
+│   ├── sobol.py            Sobol' sensitivity analysis
+│   ├── morris.py           Morris (elementary effects) screening
 │   └── conversation.py     Claude API via httpx, AI preamble, manual mode
 ├── docs/
 │   ├── related_work_and_gap.md
 │   ├── TWO_PHASE_STRATEGY.md       Two-phase critical scenario discovery strategy
+│   ├── MORRIS_SCREENING.md         Morris screening — method, integration, validation
 │   ├── case_study_sme_context_bayes_sampler.md   SME-context case study
 │   └── case_study_data/    Case-study config, scenario CSV, AI prompts, analysis script
 ├── db/

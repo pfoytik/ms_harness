@@ -5,6 +5,7 @@ MS Harness — AI-assisted critical scenario discovery for M&S tools.
 Commands:
   run     Run a sweep campaign (LHS → analyze → targeted follow-up loop)
   sobol   Run a Saltelli/Sobol' ensemble and report variance-based indices
+  screen  Run a Morris (elementary effects) screening and report which inputs matter
   status  Show DB summary for a project
   chat    Open a conversation about current findings
   new     Start onboarding conversation to generate a new config (requires API key)
@@ -34,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from core import store, planner, runner, analyzer
 from core import sobol as sobol_mod
+from core import morris as morris_mod
 from core.conversation import (
     OnboardingSession,
     interpret_findings, propose_next_sweep,
@@ -50,6 +52,14 @@ BANNER = """[bold cyan]
 
 
 REPO_ROOT = Path(__file__).parent
+
+
+def _resolve_workers(workers):
+    if workers is None:
+        return min(16, os.cpu_count() or 1)
+    if workers < 1:
+        raise SystemExit("--workers must be >= 1")
+    return min(workers, max(1, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else workers))
 
 
 def _load_config(config_path: str) -> dict:
@@ -187,6 +197,40 @@ def _print_sobol(report: dict) -> None:
     console.print("[dim]Sorted by total-order index (ST). S1 = first-order effect, "
                   "ST = S1 + all interactions. ST CI excluding 0 ⇒ the input matters.[/dim]")
 
+
+def _print_morris(report: dict) -> None:
+    console.print()
+    console.print(Panel(
+        f"[bold]Morris screening — sweep {report['sweep_id']}[/bold]\n"
+        f"metric: {report['metric']}   scenarios: {report['n_total']} "
+        f"(trajectories={report['trajectories']}, levels={report['levels']}, D={report['D']})   "
+        f"bootstrap: {report['bootstrap']}",
+        style="cyan", box=rbox.ROUNDED,
+    ))
+    t = Table(show_header=True, header_style="bold magenta", box=rbox.SIMPLE)
+    t.add_column("Parameter")
+    t.add_column("μ*", justify="right")
+    t.add_column("μ* 95% CI", justify="right")
+    t.add_column("σ", justify="right")
+    t.add_column("σ/μ*", justify="right")
+    t.add_column("keep?", justify="center")
+    keep = set(report["keep"])
+    for row in report["indices"]:
+        keep_mark = "[green]✓[/green]" if row["parameter"] in keep else "[dim]·[/dim]"
+        t.add_row(
+            str(row["parameter"]),
+            f"{row['mu_star']:.4f}",
+            f"[{row['mu_star_lo']:.4f}, {row['mu_star_hi']:.4f}]",
+            f"{row['sigma']:.4f}",
+            f"{row['sigma_over_mu']:.2f}",
+            keep_mark,
+        )
+    console.print(t)
+    console.print("[dim]Sorted by μ* (mean |elementary effect|). μ* CI excluding 0 ⇒ input is active. "
+                  "High σ/μ* ⇒ non-monotone / interaction-heavy. Morris is a screen, not an attribution — "
+                  "confirm with 'sobol'.[/dim]")
+    console.print(f"[bold]Suggested keep set ({len(report['keep'])}):[/bold] {', '.join(report['keep'])}")
+
 def _ai_interpret(report: dict, config: dict, db: str, final: bool) -> dict | None:
     """Call Claude for findings interpretation (+ next-sweep proposal unless final).
     Both outputs are stored in the DB. Returns the proposal or None."""
@@ -225,7 +269,11 @@ def cli():
               help="Maximum number of sweeps to run")
 @click.option("--no-ai",  is_flag=True,  help="Skip AI interpretation (run analysis only)")
 @click.option("--yes",    is_flag=True,  help="Skip all confirmation prompts (fully autonomous)")
-def run(config, db, sweeps, no_ai, yes):
+@click.option("--workers", default=None, type=int,
+              help="Parallel scenario workers (default: min(16, cpu_count)). 1 = sequential.")
+@click.option("--timeout", default=120, show_default=True,
+              help="Per-scenario wall-clock limit in seconds.")
+def run(config, db, sweeps, no_ai, yes, workers, timeout):
     """Run a sweep campaign: LHS → analyze → targeted follow-up loop."""
     db = _resolve_db(db)
     console.print(BANNER)
@@ -290,7 +338,7 @@ def run(config, db, sweeps, no_ai, yes):
         # Execute
         sweep_id = store.create_sweep(db, sweep_type, n,
                                        notes=f"Sweep {sweep_num}")
-        n_ok = runner.run_batch(cfg, scenarios, sweep_id, db)
+        n_ok = runner.run_batch(cfg, scenarios, sweep_id, db, workers=_resolve_workers(workers), timeout=timeout)
         store.complete_sweep(db, sweep_id, n_ok)
         console.print(f"\n[green]✓ {n_ok}/{n} scenarios complete[/green]")
 
@@ -386,6 +434,81 @@ def status(config, db):
 @cli.command()
 @click.option("--config", required=True, help="Path to harness_config.json")
 @click.option("--db",     required=True, help="SQLite samples DB; a bare filename is looked up in db/")
+@click.option("--trajectories", default=20, show_default=True,
+              help="Number of Morris trajectories. Total scenarios = trajectories × (D+1). "
+                   "Use >=10 for a first pass, >=20 for decisions.")
+@click.option("--levels", default=4, show_default=True,
+              help="Grid levels per input (Δ = levels / (2·(levels-1))).")
+@click.option("--bootstrap", default=1000, show_default=True,
+              help="Bootstrap resamples for μ* 95% CIs.")
+@click.option("--seed", default=42, show_default=True, help="Seed for the trajectory design.")
+@click.option("--analyze-only", is_flag=True,
+              help="Skip running; re-analyze the latest morris sweep in this DB.")
+@click.option("--workers", default=None, type=int,
+              help="Parallel scenario workers (default: min(16, cpu_count)). 1 = sequential.")
+@click.option("--timeout", default=120, show_default=True,
+              help="Per-scenario wall-clock limit in seconds.")
+def screen(config, db, trajectories, levels, bootstrap, seed, analyze_only, workers, timeout):
+    """Morris (elementary effects) screening: which inputs are worth Sobol/PRIM?
+
+    Cheap global screen for large or expensive models. Reports μ* (influence)
+    and σ (non-monotonicity/interactions) per input, with bootstrap CIs, and a
+    suggested keep-set (μ* CI excluding 0). Screening is not attribution:
+    follow up with 'sobol' on the survivors.
+    """
+    db = _resolve_db(db)
+    console.print(BANNER)
+    cfg = _load_config(config)
+    store.init_db(db)
+    metric = cfg["objective"]["critical_metric"]
+
+    if analyze_only:
+        sweep_id = store.latest_sweep_of_type(db, "morris")
+        if sweep_id is None:
+            console.print("[red]No morris sweep found in this DB.[/red]")
+            sys.exit(1)
+        console.print(f"[cyan]Re-analyzing morris sweep {sweep_id}...[/cyan]")
+    else:
+        console.print("[cyan]Running smoke test...[/cyan]")
+        result = runner.smoke_test(cfg)
+        if not result["ok"]:
+            console.print(f"[red]✗ Smoke test failed:[/red] {result['error']}")
+            sys.exit(1)
+        console.print(f"[green]✓ Smoke test passed[/green]  ({result['n_inputs']} inputs)\n")
+        input_specs = _load_input_specs(cfg)
+        scenarios, meta = morris_mod.morris_design(input_specs, trajectories, levels, seed)
+        console.print(Panel(
+            f"[bold]Morris screen[/bold]   D = {meta['D']} parameters\n"
+            f"trajectories = {meta['trajectories']}  →  {meta['n_total']} scenarios "
+            f"(levels={meta['levels']}, Δ={meta['delta']:.3f})\n"
+            f"metric: {metric}   bootstrap: {bootstrap}",
+            style="blue",
+        ))
+        sweep_id = store.create_sweep(
+            db, "morris", meta["n_total"],
+            notes=json.dumps({"morris": meta, "metric": metric, "seed": seed}))
+        n_ok = runner.run_batch(cfg, scenarios, sweep_id, db, workers=_resolve_workers(workers), timeout=timeout)
+        store.complete_sweep(db, sweep_id, n_ok)
+        console.print(f"\n[green]✓ {n_ok}/{meta['n_total']} scenarios complete[/green]")
+        if n_ok != meta["n_total"]:
+            console.print("[yellow]Incomplete design — indices need all points. "
+                          "Fix the failures, then re-run with --analyze-only.[/yellow]")
+            sys.exit(1)
+
+    input_specs = _load_input_specs(cfg)
+    report = morris_mod.analyze_sweep(db, sweep_id, metric, trajectories, levels, seed,
+                                      bootstrap=bootstrap, input_specs=input_specs)
+    if "error" in report:
+        console.print(f"[red]{report['error']}[/red]")
+        sys.exit(1)
+    _print_morris(report)
+    store.save_finding(db, sweep_id, report)
+    console.print("\n[dim]Finding saved. Morris is a screen — confirm survivors with 'sobol' "
+                  "and 'run' before concluding anything.[/dim]")
+
+@cli.command()
+@click.option("--config", required=True, help="Path to harness_config.json")
+@click.option("--db",     required=True, help="SQLite samples DB; a bare filename is looked up in db/")
 @click.option("--n", "n_base", default=128, show_default=True,
               help="Base sample size (rounded up to a power of 2). Total scenarios = n × (D+2). "
                    "Use ≥128 for meaningful indices; ≥256 recommended.")
@@ -394,7 +517,11 @@ def status(config, db):
 @click.option("--seed", default=42, show_default=True, help="Seed for the Sobol' sequence.")
 @click.option("--analyze-only", is_flag=True,
               help="Skip running; re-analyze the latest sobol sweep in this DB.")
-def sobol(config, db, n_base, bootstrap, seed, analyze_only):
+@click.option("--workers", default=None, type=int,
+              help="Parallel scenario workers (default: min(16, cpu_count)). 1 = sequential.")
+@click.option("--timeout", default=120, show_default=True,
+              help="Per-scenario wall-clock limit in seconds.")
+def sobol(config, db, n_base, bootstrap, seed, analyze_only, workers, timeout):
     """Run a Saltelli/Sobol' ensemble and report variance-based sensitivity indices.
 
     Sobol' indices are distribution-dependent: they describe the input ensemble
@@ -431,7 +558,7 @@ def sobol(config, db, n_base, bootstrap, seed, analyze_only):
         sweep_id = store.create_sweep(
             db, "sobol", meta["n_total"],
             notes=json.dumps({"sobol": meta, "metric": metric, "seed": seed}))
-        n_ok = runner.run_batch(cfg, scenarios, sweep_id, db)
+        n_ok = runner.run_batch(cfg, scenarios, sweep_id, db, workers=_resolve_workers(workers), timeout=timeout)
         store.complete_sweep(db, sweep_id, n_ok)
         console.print(f"\n[green]✓ {n_ok}/{meta['n_total']} scenarios complete[/green]")
         if n_ok != meta["n_total"]:

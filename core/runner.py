@@ -1,12 +1,21 @@
 """
 Batch runner — executes scenarios via the tool adapter's run_model.sh.
+
+Parallelism: scenarios are independent subprocesses, so with workers > 1 a
+ThreadPoolExecutor fans them out (threads are enough — the work is process
+spawns, not Python CPU). Scenario rows are pre-created in the main thread in
+design order (so scenario_id order == design order, which the Sobol/Morris
+analyzers rely on); simulations and tool I/O happen in workers; results are
+written back to SQLite from the main thread as futures complete.
 """
 
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
@@ -26,9 +35,14 @@ def _load_adapter(adapter_name: str):
     return mods["input_processor"], mods["output_processor"]
 
 
-def run_batch(config: dict, scenarios: list[dict], sweep_id: int, db_path: str) -> int:
+def run_batch(config: dict, scenarios: list[dict], sweep_id: int, db_path: str,
+              workers: int = 1, timeout: int = 120, keep_workdirs: bool = False) -> int:
     """
     Execute a batch of scenarios against the M&S tool.
+
+    workers: concurrent simulations (1 = sequential, old behaviour).
+    timeout: per-scenario wall-clock limit in seconds.
+    keep_workdirs: debugging aid — keep per-scenario temp dirs instead of deleting.
 
     Returns number of successfully completed scenarios.
     """
@@ -42,42 +56,71 @@ def run_batch(config: dict, scenarios: list[dict], sweep_id: int, db_path: str) 
 
     input_proc, output_proc = _load_adapter(adapter_name)
 
+    workers = max(1, int(workers))
+
+    # Pre-create scenario rows in design order (analysis reconstructs the
+    # design from ORDER BY scenario_id).
+    scenario_ids = [create_scenario(db_path, sweep_id) for _ in scenarios]
+
+    def run_one(i: int):
+        scenario, scenario_id = scenarios[i], scenario_ids[i]
+        workdir = tempfile.mkdtemp(prefix=f"harness_run_{scenario_id}_")
+        input_path = None
+        try:
+            input_path = input_proc.process(scenario, adapter_config)
+            result = subprocess.run(
+                ["bash", runner_sh, input_path, str(scenario_id),
+                 workdir, sampler_path, str(n_samples)],
+                capture_output=True, text=True, timeout=timeout,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(result.stderr.strip() or f"exit code {result.returncode}")
+            outputs = output_proc.process(workdir, str(scenario_id))
+            return (i, scenario_id, scenario, outputs, None, workdir)
+        except Exception as exc:
+            return (i, scenario_id, scenario, None, str(exc), workdir)
+        finally:
+            if input_path and os.path.exists(input_path):
+                os.unlink(input_path)
+
     n_ok = 0
-    with tempfile.TemporaryDirectory(prefix="harness_run_") as output_dir:
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[bold cyan]{task.description}"),
-            BarColumn(),
-            TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-            TextColumn("{task.completed}/{task.total}"),
-            TimeElapsedColumn(),
-        ) as progress:
-            task = progress.add_task("Running scenarios", total=len(scenarios))
+    failures: list[tuple[int, str]] = []
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[bold cyan]{task.description}"),
+        BarColumn(),
+        TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+        TextColumn("{task.completed}/{task.total}"),
+        TimeElapsedColumn(),
+    ) as progress:
+        task = progress.add_task(f"Running scenarios (workers={workers})", total=len(scenarios))
 
-            for i, scenario in enumerate(scenarios):
-                scenario_id = create_scenario(db_path, sweep_id)
-                input_path  = None
-                try:
-                    input_path = input_proc.process(scenario, adapter_config)
-                    result = subprocess.run(
-                        ["bash", runner_sh, input_path, str(scenario_id),
-                         output_dir, sampler_path, str(n_samples)],
-                        capture_output=True, text=True, timeout=120,
-                    )
-                    if result.returncode != 0:
-                        raise RuntimeError(result.stderr.strip())
+        def handle(res):
+            nonlocal n_ok
+            i, scenario_id, scenario, outputs, err, workdir = res
+            if outputs is not None:
+                write_scenario_result(db_path, scenario_id, scenario, outputs)
+                n_ok += 1
+            else:
+                failures.append((scenario_id, err))
+                progress.console.print(f"[yellow]  scenario {scenario_id} failed: {err}[/yellow]")
+            if not keep_workdirs:
+                shutil.rmtree(workdir, ignore_errors=True)
+            progress.advance(task)
 
-                    outputs = output_proc.process(output_dir, str(scenario_id))
-                    write_scenario_result(db_path, scenario_id, scenario, outputs)
-                    n_ok += 1
+        if workers == 1:
+            for i in range(len(scenarios)):
+                handle(run_one(i))
+        else:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(run_one, i) for i in range(len(scenarios))]
+                for fut in as_completed(futures):
+                    handle(fut.result())
 
-                except Exception as exc:
-                    sys.stderr.write(f"  [warn] scenario {scenario_id} failed: {exc}\n")
-                finally:
-                    if input_path and os.path.exists(input_path):
-                        os.unlink(input_path)
-                    progress.advance(task)
-
+    if failures:
+        sys.stderr.write(f"\n{len(failures)} scenario(s) failed: "
+                         + ", ".join(str(sid) for sid, _ in failures[:10])
+                         + (" ..." if len(failures) > 10 else "") + "\n")
     return n_ok
 
 
@@ -105,7 +148,7 @@ def smoke_test(config: dict) -> dict:
             result = subprocess.run(
                 ["bash", runner_sh, input_path, "smoke", output_dir,
                  sampler_path, str(n_samples)],
-                capture_output=True, text=True, timeout=120,
+                capture_output=True, text=True, timeout=600,
             )
             if result.returncode != 0:
                 return {"ok": False, "error": result.stderr.strip()}
