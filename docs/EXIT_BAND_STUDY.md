@@ -125,3 +125,14 @@ Script: `scripts/sobol_bootstrap.py`; raw results: `results_sobol_bootstrap.json
 - near-exit first-order effect is only distinguishable from zero at s ≥ 0.5 and shrinks as exits strengthen; its ST shrinks monotonically (0.42→0.25).
 - Unconditioned exits: S1 = 0.89 [0.74, 1.04] — the CI includes >1 because Var(Y) is estimated from the same runs; interpret as "exits explain essentially all of the unconditioned variance," consistent with every campaign to date.
 - ST > 1 is impossible in theory; values/CIs brushing 0.80 are fine; the S1 CI exceeding 1 is an estimator artifact of finite N, noted for honesty.
+
+## 8. Node-26 check (2026-12-13)
+
+Follow-up to the Phase-2 "node 26 recurs in boxes" observation (see TWO_PHASE_STRATEGY.md § Node-26 contribution check for full numbers). In-band results:
+
+- **Paired counterfactual** (N=4000, common random numbers): do(26=+1) vs do(26=−1) → crit rate 0.751 vs 0.430 (Δresilience −2.78 pts, 95% CI [−2.82, −2.74]). 646/1635 non-critical scenarios flip critical under do(26=+1).
+- **Nominal-CPT causal effect** (ancestral sampling, N=20k/clamp): do(26) → P(exit 34) moves **+0.139**; exit 33: −0.018. Siblings 27/29/31 are flat (≤0.05) on both exits. Node 26 is the only near-exit node with a real net pull on exit 34.
+- **In-band Sobol singles** (Saltelli, N=2048×(2·33+2), 1000 walkers): 26 → S1 ≈ 0.11, ST = 0.076 [0.070, 0.083] — #7 overall, far clear of 27 (ST 0.023), 29 (0.013), 31 (0.008).
+- **Box ablation**: removing 26 from the λ=(0.5,1.0) sme_exits surprise box costs 0.03–0.09 precision; in severity boxes it is nearly free; alone it only reaches ~0.63–0.65 (base 0.60).
+
+Takeaway: 26 is a real in-band moderator of the exit-34 gate (an interaction partner of the mid-ladder/exit structure), not a standalone rule and not a severity-box driver — it belongs to the low-SP surprise characterization.
