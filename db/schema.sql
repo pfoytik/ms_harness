@@ -79,3 +79,23 @@ CREATE TABLE IF NOT EXISTS finding_checks (
 
 CREATE INDEX IF NOT EXISTS idx_finding_checks_finding ON finding_checks(finding_id);
 CREATE INDEX IF NOT EXISTS idx_findings_ledger_status  ON findings_ledger(status);
+
+-- Critical-scenario registry (increment 3): every critical scenario we observe,
+-- deduplicated by input signature. Documentation layer, not a verdict layer.
+CREATE TABLE IF NOT EXISTS critical_scenarios (
+    cs_id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    scenario_uid   TEXT NOT NULL UNIQUE,   -- sha1 of canonical (rounded) inputs
+    sweep_id       INTEGER REFERENCES sweeps(sweep_id),
+    source         TEXT NOT NULL DEFAULT 'sweep',  -- sweep|targeted|counterfactual|manual
+    metric         TEXT,
+    resilience     REAL,                   -- raw metric value at observation
+    sp             REAL,                   -- scenario potential (if computed)
+    z_score        REAL,
+    in_box         INTEGER NOT NULL DEFAULT 0,
+    inputs_json    TEXT NOT NULL,
+    drivers_json   TEXT,                   -- e.g. SME drivers elevated vs nominal
+    discovered_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_critical_scenarios_sweep ON critical_scenarios(sweep_id);
+CREATE INDEX IF NOT EXISTS idx_critical_scenarios_res   ON critical_scenarios(resilience);

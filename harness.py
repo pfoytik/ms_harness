@@ -759,6 +759,43 @@ def check(db, finding_id, ctype, box, ensemble, holdout, drop, node, node_lo, no
 
 
 @cli.command()
+@click.option("--db",    required=True, help="SQLite samples DB; a bare filename is looked up in db/")
+@click.option("--limit", default=20, show_default=True)
+@click.option("--order", type=click.Choice(["sp", "resilience", "recent", "id"]), default="sp", show_default=True)
+@click.option("--stats", "stats_only", is_flag=True, help="Show summary stats instead of rows")
+def criticals(db, limit, order, stats_only):
+    """List cataloged critical scenarios (registry), weakest-signal last by --order."""
+    from core import registry as registry_mod
+    db = _resolve_db(db)
+    store.init_db(db)
+    if stats_only:
+        s = registry_mod.critical_stats(db)
+        console.print(f"\n[bold]Critical-scenario registry[/bold]  ({db})")
+        console.print(f"  total cataloged : {s['total']}")
+        console.print(f"  inside PRIM box : {s['in_box']}")
+        console.print(f"  by source       : {s['by_source']}")
+        if s['sp_avg'] is not None:
+            console.print(f"  SP  min/avg/max : {s['sp_min']:.3f} / {s['sp_avg']:.3f} / {s['sp_max']:.3f}")
+            console.print(f"  SP histogram    : {s['sp_histogram']}")
+        return
+    rows = registry_mod.list_criticals(db, limit=limit, order=order)
+    if not rows:
+        console.print("[dim]Registry empty — run a sweep (or re-run analyze) to populate it.[/dim]")
+        return
+    t = Table(show_header=True, header_style="bold magenta", box=rbox.SIMPLE)
+    t.add_column("ID"); t.add_column("Res"); t.add_column("SP"); t.add_column("Z"); t.add_column("Box"); t.add_column("Src"); t.add_column("Drivers")
+    for r in rows:
+        drivers = ",".join(json.loads(r["drivers_json"])) if r.get("drivers_json") else "-"
+        t.add_row(str(r["cs_id"]),
+                  f"{r['resilience']:.1f}" if r["resilience"] is not None else "?",
+                  f"{r['sp']:.3f}" if r["sp"] is not None else "?",
+                  f"{r['z_score']:.2f}" if r["z_score"] is not None else "?",
+                  "yes" if r["in_box"] else "",
+                  r["source"], drivers[:40])
+    console.print(t)
+
+
+@cli.command()
 @click.option("--output", default="harness_config.json",
               help="Output path for generated config")
 def new(output):

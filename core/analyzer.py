@@ -371,6 +371,58 @@ def analyze(sweep_id: int, db_path: str, config: dict,
             "inputs":      inp_map[sid],
         })
 
+    # ── Registry + finding emission (increment 3; best-effort, never fatal) ──
+    try:
+        from core import registry as _registry
+        from core import findings as _findings
+        from core import store as _store
+        _store.init_db(db_path)  # ensures findings_ledger/critical_scenarios exist on older DBs
+        drivers = _sme_drivers(config) or []
+        for i in np.where(critical_mask)[0]:
+            sid = valid[i]
+            elevated = [d for d in drivers if inp_map[sid].get(d, 0.0) > nominal.get(d, 0.5)]
+            _registry.register_critical(
+                db_path, inp_map[sid],
+                resilience=float(y_raw[i]),
+                sp=float(sp_vals[i]),
+                z_score=float(Z[i]),
+                in_box=bool(disc_mask[i]),
+                metric=metric,
+                sweep_id=sweep_id,
+                source="sweep",
+                drivers=elevated or None,
+            )
+        if meta["n_in_box"] > 0:
+            existing = [f for f in _findings.list_findings(db_path)
+                        if f["kind"] == "prim_box"
+                        and f.get("provenance_json")
+                        and f'"sweep_id": {sweep_id}' in f["provenance_json"]
+                        and f'"lambda1": {lambda1}' in f["provenance_json"]]
+            if not existing:
+                box_d = {d["parameter"]: [d["lower"], d["upper"]] for d in box_description}
+                _findings.add_finding(
+                    db_path, "prim_box",
+                    title=f"Sweep {sweep_id}: PRIM box (λ=({lambda1},{lambda2}), {potential_type})",
+                    claim=(f"Box of {int(meta['n_in_box'])} scenarios at precision "
+                           f"{precision:.2f} enriches for critical scenarios (surprise-weighted)"),
+                    evidence={
+                        "box": box_d,
+                        "sweep_id": sweep_id,
+                        "precision": float(precision),
+                        "bias_ratio": (None if br is None or (isinstance(br, float) and np.isnan(br)) else float(br)),
+                        "completeness_index": (None if ci is None or (isinstance(ci, float) and np.isnan(ci)) else float(ci)),
+                        "n_in_box": int(meta["n_in_box"]),
+                        "base_rate": float(critical_mask.mean()),
+                        "tau": float(tau),
+                        "top_surprising": [t["scenario_id"] for t in top_scenarios],
+                    },
+                    provenance={"sweep_id": sweep_id, "lambda1": lambda1, "lambda2": lambda2,
+                                "potential": potential_type, "metric": metric,
+                                "direction": direction, "tau_source": tau_source},
+                )
+    except Exception as e:
+        print(f"[registry] warning: emission skipped: {e}")
+
     return {
         "sweep_id":           sweep_id,
         "n_scenarios":        len(valid),
