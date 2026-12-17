@@ -59,9 +59,29 @@ bounds); boundary sweeps are recorded as sweep_type='boundary'. Note: thresholds
 are in bounded-log-odds units; the unbounded local config clips/mis-scales them
 (visible as the band silently widening to the full range there).
 
+## Ledger outcome (2026-12-17, db/threshold_ladder.db)
+Registered via core/ladder.py (kind=threshold_ladder_rung; one finding per rung,
+full per-plank math in evidence; checks carry the falsification):
+
+- **Rung 1 — CONFIRMED** (`finding_id=1`). replicate (0.960/0.965 both directions) + ablate pass.
+- **Rung 2 (per-seed fits) — REFUTED** (`finding_id=2`). Cross-seed precision 0.879/0.800 —
+  the per-seed boxes leaned on seed-specific planks (5/9/12/20/21/30 vs 14/16/25/31);
+  shared core was only 10/11/26/27/33/34. A real warning about how fast PRIM can overfit
+  inside a small conditional. Kept in the ledger as the honest failed attempt.
+- **Rung 2 (pooled refit) — CONFIRMED** (`finding_id=3`). Pooled 40k fit, parent=pooled
+  rung-1 box. Honest status after repair: fresh-seed (31337, n=20k) precision 0.933
+  (n=30 in box, base rate 0.375); 5-fold OOF CV mean 0.947 (min 0.909); in-sample check
+  demoted to non-decisive. NOTE: adaptive refit — evidence is strong but this is the
+  model whose failure mode we just watched. `validate_on_fresh_seed()` re-runs the
+  decisive test on any new seed.
+- Rung 1 also replicates on fresh seed 31337: 95.9% precision (n=2089).
+
+Check bookkeeping: each rung carries `replicate` (decisive) + `ablate` (decisive,
+immutable "weakest plank keeps >=0.80 precision" rule) + optional non-decisive
+informational checks. DB not committed (regenerate: `python -c "from core.ladder import register_ladder, register_rung2_pooled"` + fresh-seed validation).
+
 ## Open / next
-- Formalize as "threshold ladder": iterate rung fit until no split;
-  register each rung as a ledger finding (cross-seed replicated = decisive).
-- Re-do on unbounded/abs10 ensembles to test threshold transportability.
-- AI-chosen boundary selection (agent decides WHICH boundary to probe) once
-  rung-2+ thresholds need refining.
+- Transportability: re-fit ladder on abs10/unbounded ensembles.
+- Rung-3 probe: inside rung-2 severe box, is there a further split at all?
+- AI-chosen boundary selection (agent picks which boundary to probe next).
+- Regenerate db/threshold_ladder.db via register_ladder + fresh-seed validation in CI-style check.

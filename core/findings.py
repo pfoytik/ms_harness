@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 from core.store import _connect, _now
 
-VALID_KINDS = {"prim_box", "counterfactual", "attribution", "manual"}
+VALID_KINDS = {"prim_box", "counterfactual", "attribution", "threshold_ladder_rung", "manual"}
 VALID_STATUSES = {"proposed", "testing", "confirmed", "refuted", "contested"}
 VALID_CHECK_TYPES = {"replicate", "ablate", "counterfactual", "model_swap", "manual"}
 VALID_CHECK_STATUSES = {"pending", "pass", "fail", "inconclusive"}
