@@ -807,9 +807,11 @@ def criticals(db, limit, order, stats_only):
 @click.option("--lambda1", default=1.0, show_default=True, help="Severity weight for Z scoring")
 @click.option("--lambda2", default=0.0, show_default=True, help="Surprise weight for Z scoring")
 @click.option("--no-ai",   is_flag=True, help="No AI proposals; sample globally (LHS) each round")
+@click.option("--lhs-every", default=3, show_default=True,
+              help="Every Nth round is global LHS regardless of the AI (0 = AI every round; the LHS floor is what sustains coverage)")
 @click.option("--workers", default=None, type=int, help="Parallel scenario workers (default: min(16, cpu_count))")
 @click.option("--timeout", default=120, show_default=True, help="Per-scenario wall-clock limit in seconds")
-def explore(config, db, rounds, per_round, patience, max_scenarios, seed, lambda1, lambda2, no_ai, workers, timeout):
+def explore(config, db, rounds, per_round, patience, max_scenarios, seed, lambda1, lambda2, no_ai, lhs_every, workers, timeout):
     """Open-ended exploration: the agent (or LHS baseline) hunts for criticals that
     fill gaps in the critical-scenario archive, round by round."""
     import json as _json
@@ -825,17 +827,41 @@ def explore(config, db, rounds, per_round, patience, max_scenarios, seed, lambda
         filled = st["cells_filled"]
         return st, f"archive: {st['total_with_descriptor']} cataloged criticals in {filled} cells"
 
+    def _cell_universe():
+        from core.analyzer import _resolve_groups
+        groups = _resolve_groups(cfg, [s["id"] for s in _load_input_specs(cfg)]) or {}
+        labels = sorted(groups) or ["g1", "g2", "g3", "g4"]
+        bands = ["le10", "10-25", "25-50", "gt50"]
+        return [f"sp{d}|{b}|{g}" for d in range(10) for b in bands for g in labels], labels
+
+    def _group_legend():
+        from core.analyzer import _resolve_groups
+        groups = _resolve_groups(cfg, [s["id"] for s in _load_input_specs(cfg)])
+        if not groups:
+            return "groups are quartiles of sorted input ids (g1=lowest ids ...)"
+        return "; ".join(f"{k} = nodes {v}" for k, v in sorted(groups.items()))
+
+    prior_boxes = []
+
     def _ai_proposal(round_no, st):
-        total_cells = 10 * 4 * 4
+        universe, _ = _cell_universe()
+        filled = st["cells"]
+        empty = [c for c in universe if c not in filled]
         prompt = (
-            f"Exploration round {round_no}. The critical-scenario archive currently covers "
-            f"{st['cells_filled']} distinct cells (decile(SP) x resilience band x driver group) "
-            f"out of an upper bound of {total_cells}. Per-cell counts:\n"
-            f"{_json.dumps(st['cells'], indent=2)}\n\n"
-            f"Propose the next sampling region most likely to fill EMPTY cells with new critical "
-            f"scenarios — prefer regions unlike what has been cataloged, not slight variations of it. "
-            f"Respond with ONLY JSON: {{\"box\": {{\"<node>\": [lo, hi], ...}}, \"rationale\": \"...\"}} "
-            f"where missing nodes stay global. Use the parameter ids from the input spec."
+            f"Exploration round {round_no} of a critical-scenario search.\n"
+            f"Group legend: {_group_legend()}\n"
+            f"resilience bands: le10 = critically failed, 10-25 = critical, 25-50 = marginal, gt50 = mildly critical. "
+            f"sp = scenario potential (surprise vs SME expectation), sp0 = most surprising.\n\n"
+            f"FILLED cells ({len(filled)}): {_json.dumps(filled)}\n"
+            f"EMPTY cells ({len(empty)}): {_json.dumps(empty)}\n\n"
+            f"Previously proposed boxes (DO NOT repeat or trivially re-center these): {_json.dumps(prior_boxes[-6:])}\n\n"
+            f"Task: propose ONE parameter box to sample next. Either (a) target specific EMPTY cells you "
+            f"judge reachable — name the target cells — or (b) if you believe discovery is saturated, target a "
+            f"FILLED cell region whose criticality THRESHOLD is least characterized, to sharpen our understanding "
+            f"of where the boundary lies (useful for explainability). "
+            f"State which cells you target and why. Respond with ONLY JSON: "
+            f"{{\"box\": {{\"<node>\": [lo, hi], ...}}, \"target\": \"<cells or region>\", \"rationale\": \"...\"}} "
+            f"omitted nodes stay global. Stay within the declared input ranges."
         )
         try:
             from core.conversation import _call_claude, build_preamble
@@ -855,10 +881,11 @@ def explore(config, db, rounds, per_round, patience, max_scenarios, seed, lambda
     total_run, dry = 0, 0
     for r in range(1, rounds + 1):
         st, blurb = _archive_blurb()
-        if no_ai:
-            box, rationale = None, "LHS baseline (no AI)"
+        if no_ai or (lhs_every and r % lhs_every == 0):
+            box, rationale = None, ("LHS baseline (no AI)" if no_ai else f"LHS floor round (every {lhs_every})")
         else:
             box, rationale, raw = _ai_proposal(r, st)
+            prior_boxes.append(box or {})
             store.save_ai_output(db, None, "explore_proposal", f"round {r}: {raw}")
         rseed = (seed + r) if seed is not None else None
         if box:
