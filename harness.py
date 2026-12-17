@@ -688,6 +688,77 @@ def findings(db, status, show, digest, add, kind, check, nondecisive):
 
 
 @cli.command()
+@click.option("--db",       required=True, help="SQLite samples DB; a bare filename is looked up in db/")
+@click.argument("finding_id", type=int)
+@click.option("--type",     "ctype", required=True,
+              type=click.Choice(["ablate", "replicate", "counterfactual"]))
+@click.option("--box",      default=None, help="PRIM box as JSON, e.g. '{\"26\": [0.1, 1.0]}'. Defaults to finding's evidence_json.box")
+@click.option("--ensemble", default=None, help="Path to ensemble .npz (ablate). Default: evidence_json.ensemble")
+@click.option("--holdout",  default=None, help="Held-out ensemble .npz (replicate). Fit ensemble from --ensemble/evidence")
+@click.option("--drop",     default=None, help="Node to drop (ablate), e.g. 26")
+@click.option("--node",     default=None, help="Node to clamp (counterfactual), e.g. 26")
+@click.option("--node-lo",  default=-1.0, type=float)
+@click.option("--node-hi",  default=1.0, type=float)
+@click.option("--net",      default="tools/bayes_sampler/nets/net_local_02.json", show_default=True)
+@click.option("--n",        default=2000, show_default=True, help="Scenarios per seed (counterfactual)")
+@click.option("--walkers",  default=1000, show_default=True)
+@click.option("--seeds",    default="20261217,20261218", show_default=True, help="Comma-separated seeds")
+@click.option("--min-delta", default=0.05, show_default=True, help="Ablate: required precision drop (pre-registered 0.05)")
+@click.option("--max-drop", default=0.10, show_default=True, help="Replicate: max allowed precision drop on holdout")
+@click.option("--min-lift", default=0.05, show_default=True, help="Replicate: min precision lift over base rate on holdout")
+def check(db, finding_id, ctype, box, ensemble, holdout, drop, node, node_lo, node_hi,
+          net, n, walkers, seeds, min_delta, max_drop, min_lift):
+    """Run an automated refutation check against a finding and record the verdict."""
+    import json as _json
+    from core import checks as checks_mod
+    db = _resolve_db(db)
+    store.init_db(db)
+    f = findings_mod.get_finding(db, finding_id)
+    if not f:
+        console.print(f"[red]Finding #{finding_id} not found.[/red]"); sys.exit(1)
+    evidence = _json.loads(f["evidence_json"]) if f.get("evidence_json") else {}
+
+    if box:
+        box_d = _json.loads(box)
+    else:
+        box_d = evidence.get("box")
+    ens = ensemble or evidence.get("ensemble")
+
+    if ctype == "ablate":
+        if not box_d:
+            console.print("[red]No box: pass --box or set evidence_json.box[/red]"); sys.exit(1)
+        if not ens:
+            console.print("[red]No ensemble: pass --ensemble or set evidence_json.ensemble[/red]"); sys.exit(1)
+        drop_node = drop or (evidence.get("drop"))
+        if not drop_node:
+            console.print("[red]Which constraint to drop? Pass --drop NODE[/red]"); sys.exit(1)
+        detail = checks_mod.ablate_check(box_d, str(drop_node), ens, min_delta=min_delta)
+    elif ctype == "replicate":
+        if not box_d:
+            console.print("[red]No box: pass --box or set evidence_json.box[/red]"); sys.exit(1)
+        fit = ens
+        hold = holdout or evidence.get("holdout_ensemble")
+        if not fit or not hold:
+            console.print("[red]Need fit and holdout ensembles (--ensemble/--holdout or evidence_json)[/red]"); sys.exit(1)
+        detail = checks_mod.replicate_check(box_d, fit, hold, max_drop=max_drop, min_lift=min_lift)
+    else:  # counterfactual
+        node_id = str(node or evidence.get("node") or "")
+        if not node_id:
+            console.print("[red]Pass --node (e.g. --node 26) or set evidence_json.node[/red]"); sys.exit(1)
+        seed_list = [int(s) for s in seeds.split(",") if s.strip()]
+        detail = checks_mod.counterfactual_check(node_id, node_hi, node_lo, net,
+                                                 n=n, walkers=walkers, seeds=tuple(seed_list))
+
+    status = "pass" if detail.get("passed") else "fail"
+    cid = findings_mod.add_check(db, finding_id, ctype, status=status,
+                                 decisive=True, detail=detail)
+    f = findings_mod.get_finding(db, finding_id)
+    console.print(f"[bold]Check #{cid} ({ctype}):[/bold] {status.upper()}")
+    console.print_json(_json.dumps(detail, indent=2))
+    console.print(f"Finding #{finding_id} is now: [bold]{f['status']}[/bold]")
+
+
+@cli.command()
 @click.option("--output", default="harness_config.json",
               help="Output path for generated config")
 def new(output):
