@@ -240,6 +240,32 @@ def _completeness_index(disc: np.ndarray, crit: np.ndarray,
 
 # ── Main analysis entry point ─────────────────────────────────────────────────
 
+def _resolve_groups(config: dict, params_set: list[str]):
+    """Resolve the input-grouping for the archive descriptor.
+
+    explore_groups in config may be:
+      - "depth" (default): topological-depth strata from the network graph
+      - "exit_affinity":   dominant-exit groups via absorption probabilities
+      - "quartiles":       fall back to quartiles over sorted input ids
+      - a dict {label: [ids...]}: explicit SME-defined grouping
+    """
+    cfg = config.get("explore_groups", "depth")
+    if isinstance(cfg, dict):
+        return cfg
+    if cfg == "quartiles":
+        return None
+    try:
+        from core.groups import depth_strata_groups, exit_affinity_groups
+        net_path = config.get("tool", {}).get("adapter_config", {}).get("network_template")
+        if net_path:
+            _, G = _load_network(net_path)
+            ids = list(params_set)
+            return depth_strata_groups(G, ids) if cfg == "depth" else exit_affinity_groups(G, ids)
+    except Exception as e:
+        print(f"[explore] grouping '{cfg}' failed ({e}); falling back to quartiles")
+    return None
+
+
 def analyze(sweep_id: int, db_path: str, config: dict,
              use_all_data: bool = False,
              lambda1: float = 0.5, lambda2: float = 1.0,
@@ -394,7 +420,7 @@ def analyze(sweep_id: int, db_path: str, config: dict,
                 sweep_id=sweep_id,
                 source="sweep",
                 drivers=elevated or None,
-                groups=(config.get("explore_groups") or None),
+                groups=_resolve_groups(config, params_set),
                 nominal=float(np.mean(list(nominal.values()))) if nominal else 0.0,
             )
         if emit_finding and meta["n_in_box"] > 0:
