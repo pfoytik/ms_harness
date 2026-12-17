@@ -6,11 +6,14 @@ import numpy as np
 from scipy.stats.qmc import LatinHypercube
 
 
-def lhs_sweep(input_specs: list[dict], n: int, seed: int = None) -> list[dict]:
+def lhs_sweep(input_specs: list[dict], n: int, seed: int = None,
+              bounds: dict | None = None) -> list[dict]:
     """
     Generate n LHS scenarios over the input parameter space.
 
     input_specs : list of {"id": str, "range": [lo, hi], "nominal": float, ...}
+    bounds      : optional {param_id: (lo, hi)} overriding a parameter's sampling
+                  range (clipped to the spec range). Used by boundary sampling.
     Returns     : list of {param_id: weight} dicts
     """
     D = len(input_specs)
@@ -22,9 +25,29 @@ def lhs_sweep(input_specs: list[dict], n: int, seed: int = None) -> list[dict]:
         s = {}
         for j, spec in enumerate(input_specs):
             lo, hi = spec["range"]
+            if bounds and spec["id"] in bounds:
+                blo, bhi = bounds[spec["id"]]
+                lo = max(lo, float(blo)); hi = min(hi, float(bhi))
+                if lo >= hi:
+                    lo, hi = spec["range"]
             s[spec["id"]] = float(lo + row[j] * (hi - lo))
         scenarios.append(s)
     return scenarios
+
+
+def boundary_sweep(input_specs: list[dict], boundary: dict, band: float,
+                   n: int, seed: int = None) -> list[dict]:
+    """
+    Sample scenarios hugging a decision boundary: each parameter named in
+    `boundary` is confined to [t - band, t + band] (clipped to its spec range);
+    every other parameter is sampled over its full range. This concentrates
+    samples ON the cliff edge the threshold ladder identifies, which is where
+    label noise and threshold error live — ideal for refining rung boundaries.
+
+    boundary : {param_id: threshold}  e.g. {"33": 0.63, "34": 0.61}
+    """
+    bounds = {pid: (t - band, t + band) for pid, t in boundary.items()}
+    return lhs_sweep(input_specs, n, seed=seed, bounds=bounds)
 
 
 def targeted_sweep(input_specs: list[dict], box: dict, n: int, seed: int = None) -> list[dict]:

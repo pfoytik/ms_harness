@@ -809,9 +809,13 @@ def criticals(db, limit, order, stats_only):
 @click.option("--no-ai",   is_flag=True, help="No AI proposals; sample globally (LHS) each round")
 @click.option("--lhs-every", default=3, show_default=True,
               help="Every Nth round is global LHS regardless of the AI (0 = AI every round; the LHS floor is what sustains coverage)")
+@click.option("--boundary", default=None,
+              help="JSON object {node: threshold} — sample ONLY in a band around this decision boundary; disables the AI proposer")
+@click.option("--boundary-band", default=0.1, show_default=True,
+              help="Half-width of the boundary band (per parameter, clipped to range)")
 @click.option("--workers", default=None, type=int, help="Parallel scenario workers (default: min(16, cpu_count))")
 @click.option("--timeout", default=120, show_default=True, help="Per-scenario wall-clock limit in seconds")
-def explore(config, db, rounds, per_round, patience, max_scenarios, seed, lambda1, lambda2, no_ai, lhs_every, workers, timeout):
+def explore(config, db, rounds, per_round, patience, max_scenarios, seed, lambda1, lambda2, no_ai, lhs_every, boundary, boundary_band, workers, timeout):
     """Open-ended exploration: the agent (or LHS baseline) hunts for criticals that
     fill gaps in the critical-scenario archive, round by round."""
     import json as _json
@@ -876,26 +880,45 @@ def explore(config, db, rounds, per_round, patience, max_scenarios, seed, lambda
         except Exception as e:
             return None, f"AI proposal failed ({e}); falling back to global LHS", str(e)
 
+    boundary_spec = None
+    if boundary:
+        try:
+            boundary_spec = {str(k): float(v) for k, v in json.loads(boundary).items()}
+        except Exception as e:
+            console.print(f"[red]--boundary must be JSON like {{\"33\": 0.63, \"34\": 0.61}} ({e})[/red]")
+            sys.exit(1)
+        no_ai = True
+        console.print(f"[yellow]Boundary mode:[/yellow] sampling band +/-{boundary_band} around {boundary_spec} (AI disabled)\n")
+
     console.print(f"\n[bold]Open-ended exploration[/bold] — {rounds} rounds x {per_round} scenarios, patience {patience}, cap {max_scenarios}\n")
     before = registry_mod.archive_stats(db)["cells_filled"]
     total_run, dry = 0, 0
     for r in range(1, rounds + 1):
         st, blurb = _archive_blurb()
-        if no_ai or (lhs_every and r % lhs_every == 0):
+        if boundary_spec is not None:
+            rseed = (seed + r) if seed is not None else None
+            scenarios = planner.boundary_sweep(specs, boundary_spec, boundary_band, per_round, seed=rseed)
+            mode = f"boundary +/-{boundary_band} @ {boundary_spec}"
+            box = None
+            rationale = "boundary sampling"
+        elif no_ai or (lhs_every and r % lhs_every == 0):
             box, rationale = None, ("LHS baseline (no AI)" if no_ai else f"LHS floor round (every {lhs_every})")
         else:
             box, rationale, raw = _ai_proposal(r, st)
             prior_boxes.append(box or {})
             store.save_ai_output(db, None, "explore_proposal", f"round {r}: {raw}")
         rseed = (seed + r) if seed is not None else None
-        if box:
+        if boundary_spec is not None:
+            pass  # scenarios already built
+        elif box:
             scenarios = planner.targeted_sweep(specs, box, per_round, seed=rseed)
             mode = f"box {list(box)[:6]}{'...' if len(box) > 6 else ''}"
         else:
             scenarios = planner.lhs_sweep(specs, per_round, seed=rseed)
             mode = "global LHS"
 
-        sweep_id = store.create_sweep(db, "explore", per_round, f"explore round {r}: {mode}")
+        sweep_type = "boundary" if boundary_spec is not None else "explore"
+        sweep_id = store.create_sweep(db, sweep_type, per_round, f"explore round {r}: {mode}")
         n_ok = runner.run_batch(cfg, scenarios, sweep_id, db, workers=workers, timeout=timeout)
         rep = analyzer.analyze(sweep_id, db, cfg, lambda1=lambda1, lambda2=lambda2,
                                emit_finding=False, min_support=min(30, per_round))
