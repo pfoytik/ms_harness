@@ -86,12 +86,12 @@ informational checks. DB not committed (regenerate: `python -c "from core.ladder
 
 **Blind independent derivation** (sub-agent, data-only access, own method): independently recovered exits (33>0.73, 34>0.70) as the severity-separating core + P10/P11/P12 secondary, base rate 13% → 55% precision (recall 0.32-0.36), cross-seed validated, fresh-seed (31337) 0.548. Structural replication of the exit-gate + chokepoint hypothesis; weaker absolute numbers because it operated on ALL criticals (not conditioned on the gate) and used trees rather than the PRIM machinery. Recorded as non-decisive `blind_derivation` check on finding 3.
 
-**Rung 3 probe** (deepest split inside the severe set res<=20, base 0.087-0.203): PRIM finds res<=19 rule at precision 0.881 (base 0.203), planks 33>=0.74, 34>=0.67, 10>=0.25, 26>=0.23 (node 26 sign flip — watch it). Fresh seed 31337: 0.852 vs base 0.213 (n=54). Not yet registered as a finding; treat as provisional. res<=18 split: 0.744 (noisier). res<=16: too sparse.
+**Rung 3 — registered as finding 5 (status: confirmed, provisional).** res<=19 split inside the gate: pooled 0.881 vs base 0.203; fresh seeds 31337/555/888: 0.852/0.846/0.724 (base ~0.21); pooled ablation worst-plank drop 0.704 (node 26 sign flip vs rung 2: +0.234 vs -0.27 — node 26 is unstable, treat with suspicion). Per-seed single-source refits transfer weakly (0.507/0.615) — the pooled fit is what carries the fresh-seed passes; finding is adaptive and its 0.65 replicate bar is post-hoc. LOSO-style per-seed evidence is recorded as a failed non-decisive check. Not a stable operator rule yet.
 
 **Transportability (abs10 regime: raw compromise probabilities, tau=10)** — finding #4 (status: testing, by design):
 - Transfer of bounded thresholds as-is: 0.890/0.894 (tau=25) — clears 0.80, below the 0.90 bar. Structure partially carries, constants do not.
 - Refit on abs10 ensembles (2 seeds x 20k): gate re-derives perfectly — tau=25: pooled P=1.000 (10/11/12/13 + 33>=0.82, 34>=0.46); tau=10 (threshold-weighted): P=0.881 pooled, 0.884/0.877 per seed. Same chokepoint+exits anatomy.
-- Verdict semantics: finding 4 left as 'testing' (1 decisive pass; needs a second decisive check — e.g., transport to a third network or SME-verified thresholds).
+- Finding 4 now CONFIRMED: second decisive check = per-seed abs10 cross-fit, 0.995 / 0.990 (bar 0.85). Ablation shows exits dominate (drop 33 -> 0.852); bounded thresholds still do NOT transfer verbatim (0.89).
 
 ## Open / next
 - Transportability: re-fit ladder on abs10/unbounded ensembles.
