@@ -51,3 +51,31 @@ CREATE TABLE IF NOT EXISTS ai_outputs (
 CREATE INDEX IF NOT EXISTS idx_inputs_scenario  ON inputs(scenario_id);
 CREATE INDEX IF NOT EXISTS idx_outputs_scenario ON outputs(scenario_id);
 CREATE INDEX IF NOT EXISTS idx_scenarios_sweep  ON scenarios(sweep_id);
+
+-- Findings lifecycle (Tier 0) — additive, does not touch existing tables
+CREATE TABLE IF NOT EXISTS findings_ledger (
+    finding_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind           TEXT NOT NULL,              -- 'prim_box' | 'counterfactual' | 'attribution' | 'manual'
+    title          TEXT NOT NULL,
+    claim          TEXT NOT NULL,              -- the falsifiable claim, one sentence
+    status         TEXT NOT NULL DEFAULT 'proposed',  -- proposed|testing|confirmed|refuted|contested
+    evidence_json  TEXT,                       -- attached evidence (box stats, deltas, CIs)
+    provenance_json TEXT,                      -- model, config hash, seeds, db ref
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    resolved_at    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS finding_checks (
+    check_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    finding_id     INTEGER NOT NULL REFERENCES findings_ledger(finding_id),
+    check_type     TEXT NOT NULL,              -- 'replicate' | 'ablate' | 'counterfactual' | 'model_swap' | 'manual'
+    decisive       INTEGER NOT NULL DEFAULT 1, -- 1 = counts toward verdict, 0 = informational
+    status         TEXT NOT NULL DEFAULT 'pending',  -- pending|pass|fail|inconclusive
+    detail_json    TEXT,                       -- pre-registered rule + observed values
+    created_at     TEXT NOT NULL,
+    completed_at   TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_finding_checks_finding ON finding_checks(finding_id);
+CREATE INDEX IF NOT EXISTS idx_findings_ledger_status  ON findings_ledger(status);

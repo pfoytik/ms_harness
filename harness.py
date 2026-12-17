@@ -34,6 +34,7 @@ from rich.text import Text
 sys.path.insert(0, str(Path(__file__).parent))
 
 from core import store, planner, runner, analyzer
+from core import findings as findings_mod
 from core import sobol as sobol_mod
 from core import morris as morris_mod
 from core.conversation import (
@@ -607,6 +608,83 @@ def chat(config, db):
         history.append({"role": "assistant", "content": reply})
         console.print(Panel(reply, title="[bold cyan]AI[/bold cyan]",
                              border_style="cyan", box=rbox.ROUNDED))
+
+
+@cli.command()
+@click.option("--db",      required=True, help="SQLite samples DB; a bare filename is looked up in db/")
+@click.option("--status",  default=None, type=click.Choice(["proposed","testing","confirmed","refuted","contested"]),
+              help="Filter by status")
+@click.option("--show",    default=None, type=int, help="Show full detail for a finding ID")
+@click.option("--digest",  default=None, type=int, metavar="DAYS", help="Show N-day digest and contested items")
+@click.option("--add",     nargs=2, default=None, metavar="TITLE CLAIM",
+              help="Add a finding manually (quote title and claim); kind from --kind")
+@click.option("--kind",    default="manual", show_default=True,
+              type=click.Choice(["prim_box","counterfactual","attribution","manual"]))
+@click.option("--check",   nargs=3, default=None, metavar="FINDING_ID TYPE STATUS",
+              help="Record a check result, e.g. --check 3 ablate pass")
+@click.option("--nondecisive", is_flag=True, help="With --check: mark the check informational only")
+def findings(db, status, show, digest, add, kind, check, nondecisive):
+    """Findings ledger (Tier 0): list, inspect, add, record checks, digest."""
+    db = _resolve_db(db)
+    store.init_db(db)  # ensures new tables exist (IF NOT EXISTS)
+
+    if add:
+        title, claim = add
+        fid = findings_mod.add_finding(db, kind=kind, title=title, claim=claim)
+        console.print(f"[green]Added finding #{fid}[/green]")
+        return
+
+    if check:
+        fid_s, ctype, cstatus = check
+        cid = findings_mod.add_check(db, int(fid_s), ctype, status=cstatus,
+                                     decisive=not nondecisive)
+        f = findings_mod.get_finding(db, int(fid_s))
+        console.print(f"[green]Recorded check #{cid}[/green] on finding #{fid_s} — status now: [bold]{f['status']}[/bold]")
+        return
+
+    if show is not None:
+        f = findings_mod.get_finding(db, show)
+        if not f:
+            console.print(f"[red]Finding #{show} not found.[/red]"); return
+        console.print(f"\n[bold]Finding #{f['finding_id']} — {f['title']}[/bold]  [{f['status']}]")
+        console.print(f"[dim]kind:[/dim] {f['kind']}   [dim]created:[/dim] {f['created_at'][:19]}   [dim]updated:[/dim] {f['updated_at'][:19]}")
+        console.print(f"\n[bold]Claim:[/bold] {f['claim']}")
+        for key in ("evidence_json", "provenance_json"):
+            if f.get(key):
+                console.print(f"\n[bold]{key.replace('_json','')}:[/bold]")
+                console.print_json(f[key])
+        if f["checks"]:
+            t = Table(show_header=True, header_style="bold", box=rbox.SIMPLE)
+            t.add_column("ID"); t.add_column("Type"); t.add_column("Decisive"); t.add_column("Status")
+            for c in f["checks"]:
+                t.add_row(str(c["check_id"]), c["check_type"], "yes" if c["decisive"] else "no", c["status"])
+            console.print(t)
+        return
+
+    if digest is not None:
+        d = findings_mod.digest(db, days=digest)
+        console.print(f"\n[bold]Findings digest — last {d['days']}d[/bold]")
+        for s, n in sorted(d["counts"].items()):
+            console.print(f"  {s:10s} {n}")
+        if d["contested"]:
+            console.print("\n[yellow]Contested (may need your eyes):[/yellow]")
+            for f in d["contested"]:
+                console.print(f"  #{f['finding_id']}  {f['title']}")
+        else:
+            console.print("\n[green]Nothing contested.[/green]")
+        return
+
+    rows = findings_mod.list_findings(db, status=status)
+    if not rows:
+        console.print("[dim]No findings recorded yet.[/dim]")
+        return
+    t = Table(show_header=True, header_style="bold magenta", box=rbox.SIMPLE)
+    t.add_column("ID"); t.add_column("Status"); t.add_column("Kind"); t.add_column("Title"); t.add_column("Updated")
+    for f in rows:
+        style = {"confirmed": "green", "refuted": "red", "contested": "yellow"}.get(f["status"], "")
+        t.add_row(str(f["finding_id"]), f"[{style}]{f['status']}[/{style}]" if style else f["status"],
+                  f["kind"], f["title"], f["updated_at"][:19])
+    console.print(t)
 
 
 @cli.command()
