@@ -99,6 +99,21 @@ Total ~2–3 focused days. Tier 1/2 (arbitration UX) only if/when Tier 0 proves 
 - This does NOT decide actionability. It answers "is the claim statistically repeatable," not "should we harden node 26."
 - Findings are per-campaign unless linked; cross-campaign roll-up (this node keeps reappearing) is a phase-2 feature, deliberately excluded.
 
+## Guiding principle (owner, 2026-12-17)
+
+Critical-scenario signal is weak by nature — the targets are rare. The job of
+this ledger is to **document weak-potential criticals**, not to certify strong
+ones. Goal: surface as many critical scenarios as possible, including ones that
+cut against SME assumptions; explainability comes afterward. Consequences:
+
+- "Refuted" never means discarded — refuted findings stay visible; they are
+  data for the post-hoc explainability pass.
+- Effect-size thresholds (min_lift etc.) are triage aids, not gatekeepers for
+  recording a scenario. Weak lift ≠ worthless; it means "document it, flag it,
+  keep exploring."
+- The explainability layer ("why is THIS scenario critical, in SME-legible
+  terms") is a first-class deliverable, still to be designed.
+
 ## Owner decisions (2026-12-17)
 
 1. **Tier 0 approved to start.** No routine human involvement; digest-only.
