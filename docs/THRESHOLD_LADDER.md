@@ -80,6 +80,19 @@ Check bookkeeping: each rung carries `replicate` (decisive) + `ablate` (decisive
 immutable "weakest plank keeps >=0.80 precision" rule) + optional non-decisive
 informational checks. DB not committed (regenerate: `python -c "from core.ladder import register_ladder, register_rung2_pooled"` + fresh-seed validation).
 
+## Addendum (2026-12-17, same day)
+
+**Fresh seeds 555 / 888** (same 20k-scenario band design, committed): rung-1 gate 0.968/0.968 precision; rung-2 pooled box 0.929/0.956. Both findings now carry 4 decisive passes.
+
+**Blind independent derivation** (sub-agent, data-only access, own method): independently recovered exits (33>0.73, 34>0.70) as the severity-separating core + P10/P11/P12 secondary, base rate 13% → 55% precision (recall 0.32-0.36), cross-seed validated, fresh-seed (31337) 0.548. Structural replication of the exit-gate + chokepoint hypothesis; weaker absolute numbers because it operated on ALL criticals (not conditioned on the gate) and used trees rather than the PRIM machinery. Recorded as non-decisive `blind_derivation` check on finding 3.
+
+**Rung 3 probe** (deepest split inside the severe set res<=20, base 0.087-0.203): PRIM finds res<=19 rule at precision 0.881 (base 0.203), planks 33>=0.74, 34>=0.67, 10>=0.25, 26>=0.23 (node 26 sign flip — watch it). Fresh seed 31337: 0.852 vs base 0.213 (n=54). Not yet registered as a finding; treat as provisional. res<=18 split: 0.744 (noisier). res<=16: too sparse.
+
+**Transportability (abs10 regime: raw compromise probabilities, tau=10)** — finding #4 (status: testing, by design):
+- Transfer of bounded thresholds as-is: 0.890/0.894 (tau=25) — clears 0.80, below the 0.90 bar. Structure partially carries, constants do not.
+- Refit on abs10 ensembles (2 seeds x 20k): gate re-derives perfectly — tau=25: pooled P=1.000 (10/11/12/13 + 33>=0.82, 34>=0.46); tau=10 (threshold-weighted): P=0.881 pooled, 0.884/0.877 per seed. Same chokepoint+exits anatomy.
+- Verdict semantics: finding 4 left as 'testing' (1 decisive pass; needs a second decisive check — e.g., transport to a third network or SME-verified thresholds).
+
 ## Open / next
 - Transportability: re-fit ladder on abs10/unbounded ensembles.
 - Rung-3 probe: inside rung-2 severe box, is there a further split at all?
