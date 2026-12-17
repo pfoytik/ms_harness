@@ -796,6 +796,107 @@ def criticals(db, limit, order, stats_only):
 
 
 @cli.command()
+@click.option("--config", required=True, help="Path to harness_config.json")
+@click.option("--db",      required=True, help="SQLite samples DB; a bare filename is looked up in db/")
+@click.option("--rounds",  default=10, show_default=True, help="Max exploration rounds")
+@click.option("--per-round", default=100, show_default=True, help="Scenarios per round")
+@click.option("--patience", default=3, show_default=True,
+              help="Stop after this many consecutive rounds with no newly-filled archive cell")
+@click.option("--max-scenarios", default=2000, show_default=True, help="Hard cap on total scenarios run")
+@click.option("--seed",    default=None, type=int, help="Base RNG seed (round r uses seed+r)")
+@click.option("--lambda1", default=1.0, show_default=True, help="Severity weight for Z scoring")
+@click.option("--lambda2", default=0.0, show_default=True, help="Surprise weight for Z scoring")
+@click.option("--no-ai",   is_flag=True, help="No AI proposals; sample globally (LHS) each round")
+@click.option("--workers", default=None, type=int, help="Parallel scenario workers (default: min(16, cpu_count))")
+@click.option("--timeout", default=120, show_default=True, help="Per-scenario wall-clock limit in seconds")
+def explore(config, db, rounds, per_round, patience, max_scenarios, seed, lambda1, lambda2, no_ai, workers, timeout):
+    """Open-ended exploration: the agent (or LHS baseline) hunts for criticals that
+    fill gaps in the critical-scenario archive, round by round."""
+    import json as _json
+    from core import registry as registry_mod
+    db = _resolve_db(db)
+    store.init_db(db)
+    cfg = _load_config(config)
+    specs = _load_input_specs(cfg)
+    workers = _resolve_workers(workers)
+
+    def _archive_blurb():
+        st = registry_mod.archive_stats(db)
+        filled = st["cells_filled"]
+        return st, f"archive: {st['total_with_descriptor']} cataloged criticals in {filled} cells"
+
+    def _ai_proposal(round_no, st):
+        total_cells = 10 * 4 * 4
+        prompt = (
+            f"Exploration round {round_no}. The critical-scenario archive currently covers "
+            f"{st['cells_filled']} distinct cells (decile(SP) x resilience band x driver group) "
+            f"out of an upper bound of {total_cells}. Per-cell counts:\n"
+            f"{_json.dumps(st['cells'], indent=2)}\n\n"
+            f"Propose the next sampling region most likely to fill EMPTY cells with new critical "
+            f"scenarios — prefer regions unlike what has been cataloged, not slight variations of it. "
+            f"Respond with ONLY JSON: {{\"box\": {{\"<node>\": [lo, hi], ...}}, \"rationale\": \"...\"}} "
+            f"where missing nodes stay global. Use the parameter ids from the input spec."
+        )
+        try:
+            from core.conversation import _call_claude, build_preamble
+            reply = _call_claude([{"role": "user", "content": prompt}],
+                                 system=build_preamble(cfg, None) + "\n\nYou are steering an open-ended exploration of a critical-scenario archive. Prioritize coverage of unseen failure modes over refining known ones.")
+            text = reply.strip()
+            if text.startswith("```"):
+                text = text.strip("`").split("\n", 1)[1].rsplit("```", 1)[0]
+            data = _json.loads(text)
+            box = data.get("box") or None
+            return box, data.get("rationale", ""), reply
+        except Exception as e:
+            return None, f"AI proposal failed ({e}); falling back to global LHS", str(e)
+
+    console.print(f"\n[bold]Open-ended exploration[/bold] — {rounds} rounds x {per_round} scenarios, patience {patience}, cap {max_scenarios}\n")
+    before = registry_mod.archive_stats(db)["cells_filled"]
+    total_run, dry = 0, 0
+    for r in range(1, rounds + 1):
+        st, blurb = _archive_blurb()
+        if no_ai:
+            box, rationale = None, "LHS baseline (no AI)"
+        else:
+            box, rationale, raw = _ai_proposal(r, st)
+            store.save_ai_output(db, None, "explore_proposal", f"round {r}: {raw}")
+        rseed = (seed + r) if seed is not None else None
+        if box:
+            scenarios = planner.targeted_sweep(specs, box, per_round, seed=rseed)
+            mode = f"box {list(box)[:6]}{'...' if len(box) > 6 else ''}"
+        else:
+            scenarios = planner.lhs_sweep(specs, per_round, seed=rseed)
+            mode = "global LHS"
+
+        sweep_id = store.create_sweep(db, "explore", per_round, f"explore round {r}: {mode}")
+        n_ok = runner.run_batch(cfg, scenarios, sweep_id, db, workers=workers, timeout=timeout)
+        rep = analyzer.analyze(sweep_id, db, cfg, lambda1=lambda1, lambda2=lambda2,
+                               emit_finding=False, min_support=min(30, per_round))
+        if isinstance(rep, dict) and "error" in rep:
+            console.print(f"  [yellow]round {r}: analyze skipped: {rep['error']}[/yellow]")
+            rep = {}
+        total_run += n_ok
+        after = registry_mod.archive_stats(db)["cells_filled"]
+        new_cells = after - before
+        if new_cells > 0:
+            dry = 0
+        else:
+            dry += 1
+        crit = rep.get("n_critical", 0) if isinstance(rep, dict) else 0
+        console.print(f"[cyan]round {r}[/cyan]  {mode}  -> {n_ok} runs, {crit} criticals, "
+                      f"+{new_cells} new cells (total {after})  | {rationale[:80]}")
+        before = after
+        if total_run >= max_scenarios:
+            console.print("[yellow]scenario cap reached[/yellow]"); break
+        if dry >= patience:
+            console.print(f"[yellow]no new cells for {patience} rounds — archive saturated (or proposals stuck). Stopping.[/yellow]"); break
+
+    final = registry_mod.archive_stats(db)
+    console.print(f"\n[bold]Explore complete.[/bold] Scenarios run: {total_run}. "
+                  f"Archive cells filled: {final['cells_filled']} ({final['total_with_descriptor']} criticals cataloged).")
+
+
+@cli.command()
 @click.option("--output", default="harness_config.json",
               help="Output path for generated config")
 def new(output):

@@ -242,7 +242,9 @@ def _completeness_index(disc: np.ndarray, crit: np.ndarray,
 
 def analyze(sweep_id: int, db_path: str, config: dict,
              use_all_data: bool = False,
-             lambda1: float = 0.5, lambda2: float = 1.0) -> dict:
+             lambda1: float = 0.5, lambda2: float = 1.0,
+             emit_finding: bool = True,
+             min_support: int | None = None) -> dict:
     """
     Run PRIM analysis with surprise scoring on a completed sweep.
 
@@ -257,7 +259,8 @@ def analyze(sweep_id: int, db_path: str, config: dict,
     tau_q          = config["objective"]["critical_threshold_quantile"]
     metric         = config["objective"]["critical_metric"]
     direction      = config["objective"]["critical_direction"]  # 'below' or 'above'
-    n_min          = config["sampling"].get("min_box_support", 30)
+    n_min          = min_support if min_support is not None else config["sampling"].get("min_box_support", 30)
+    n_min          = max(5, n_min)
     alpha          = config["sampling"].get("alpha", 0.05)
 
     # Load data
@@ -391,8 +394,10 @@ def analyze(sweep_id: int, db_path: str, config: dict,
                 sweep_id=sweep_id,
                 source="sweep",
                 drivers=elevated or None,
+                groups=(config.get("explore_groups") or None),
+                nominal=float(np.mean(list(nominal.values()))) if nominal else 0.0,
             )
-        if meta["n_in_box"] > 0:
+        if emit_finding and meta["n_in_box"] > 0:
             existing = [f for f in _findings.list_findings(db_path)
                         if f["kind"] == "prim_box"
                         and f.get("provenance_json")
