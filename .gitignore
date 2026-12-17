@@ -31,3 +31,10 @@ harness_run_*/
 .vscode/
 .idea/
 .DS_Store
+
+# Experiment databases & scratch (schema.sql stays tracked)
+db/*
+!db/schema.sql
+/counterfactual_pilot
+/kyla_*
+/bounded_lhs_*
