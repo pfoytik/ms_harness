@@ -140,6 +140,7 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 | `--sweeps` | 3 | Maximum number of sweeps |
 | `--no-ai`  | false | Skip AI interpretation, run analysis only |
 | `--yes`    | false | Skip all "Proceed?" and "Continue?" confirmation prompts — runs fully autonomously end to end |
+| `--resume` | false | Continue the campaign in this DB where it stopped (see [`resume`](#resume--finish-an-interrupted-sweep)) |
 
 **Fully autonomous example** (API key set, no human input required):
 
@@ -176,14 +177,31 @@ python harness.py resume --config <cfg> --db <db> --workers 16 --timeout <s>
   Morris trajectories and the Sobol' A/B/AB matrices stay intact; results are
   identical to an uninterrupted run.
 - Then analyzes Morris and Sobol' sweeps as `screen`/`sobol` would (pass the
-  same `--bootstrap`). For an interrupted `run` campaign it completes the
-  current sweep only; restarting the campaign at its next sweep isn't supported yet.
+  same `--bootstrap`). For an interrupted `run` campaign use `run --resume` (below).
 - Sweeps created before plans were stored: Morris/Sobol' designs are rebuilt
   from the seed in the sweep notes and verified against the completed scenarios
   (a mismatch, e.g. a different `--config`, is refused).
 - A lock (`<db>.lock`) is held while scenarios run, so `resume` refuses to start
   while another harness process is still working on the same DB.
 - Use the same `--config` the sweep was created with.
+
+**Resuming a `run` campaign.** Each campaign sweep stores its state in the
+sweep notes: sweep number, λ pair, seed, the box it sampled, and — once the
+analysis and AI step are done — the box chosen for the next sweep. After a
+crash at any point (mid-sweep, before analysis, or while waiting on an AI
+reply, including manual mode):
+
+```bash
+python harness.py run --config <cfg> --db <db> --sweeps 3 --yes --resume --workers 16 --timeout <s>
+```
+
+finishes the last sweep's scenarios, reuses its saved analysis and any saved
+AI interpretation/proposal (asking only for what is missing), then runs the
+remaining sweeps. `--sweeps` is the campaign total, so a larger value extends a
+finished campaign (the extra sweeps use the PRIM box, since the final sweep
+gets no AI proposal). In manual mode an unanswered request from before the
+crash is left in the exchange directory; answer the newest one. DBs from
+before this change have no campaign state and can't be resumed this way.
 
 ### Slow simulators
 
