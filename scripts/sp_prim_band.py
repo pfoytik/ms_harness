@@ -30,7 +30,7 @@ POTS = {'paths_to_exit': P_PTE, 'betweenness': P_BC, 'sme_exits': P_SME}
 LAMBDAS = [(1.0, 0.0), (0.5, 1.0), (0.25, 1.5)]
 
 for seed in (777, 424242):
-    d = np.load(f'results_prim_band_seed{seed}.npz')
+    d = np.load(f'results/results_prim_band_seed{seed}.npz')
     res = d['res']
     feats = [n for n in ALL if n != '32']
     X = np.array([d[n] for n in feats]).T

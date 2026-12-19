@@ -20,7 +20,7 @@ from core import findings
 
 FEATS = [str(i) for i in range(1, 35) if i != "32"]
 
-ENSEMBLES = {777: "results_prim_band_seed777.npz", 424242: "results_prim_band_seed424242.npz"}
+ENSEMBLES = {777: "results/results_prim_band_seed777.npz", 424242: "results/results_prim_band_seed424242.npz"}
 TAU = 25.0        # criticality threshold (res <= tau)
 SEVERE_TAU = 20.0 # severity threshold for rung 2 (res <= SEVERE_TAU); model floor is ~14.65
 N_MIN_1 = 2000
@@ -326,7 +326,7 @@ def validate_on_fresh_seed(db_path, seed):
     X = np.vstack([Xa, Xb]); res = np.concatenate([ra, rb])
     box1, _ = _prim(X, 100.0 - res, FEATS, alpha=0.05, n_min=4000)
 
-    d = np.load(f"results_prim_band_seed{seed}.npz")
+    d = np.load(f"results/results_prim_band_seed{seed}.npz")
     Xs = np.array([d[n] for n in FEATS]).T
     rs = d["res"]
     m1 = mask_of(box1, Xs)

@@ -10,7 +10,7 @@ Compares, on the n=128 Sobol ensemble (db/sobol_bounded_logodds_n128.db):
   guided_ci0_band   — band-conditioned + CI-filtered features
 Each variant is run with lambda (1.0, 0.0) pure severity and (0.5, 1.0) balanced.
 
-Outputs a comparison table + JSON to results_sobol_guided_prim.json.
+Outputs a comparison table + JSON to results/results_sobol_guided_prim.json.
 """
 
 import argparse
@@ -112,7 +112,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default="db/sobol_bounded_logodds_n128.db")
     ap.add_argument("--config", default="tools/bayes_sampler/harness_config.bounded_logodds_25.json")
-    ap.add_argument("--out", default="results_sobol_guided_prim.json")
+    ap.add_argument("--out", default="results/results_sobol_guided_prim.json")
     args = ap.parse_args()
 
     config = json.load(open(args.config))

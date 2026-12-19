@@ -71,6 +71,6 @@ for g, v in out.items():
     if g.startswith('_'): continue
     print(f"    {g:>16} S1={v['S1']:+.3f}  ST={v['ST']:.3f}", flush=True)
 
-with open('results_exit_band_sobol.json', 'w') as f:
+with open('results/results_exit_band_sobol.json', 'w') as f:
     json.dump(RESULTS, f, indent=2)
-print(f'done in {time.time()-t0:.0f}s -> results_exit_band_sobol.json')
+print(f'done in {time.time()-t0:.0f}s -> results/results_exit_band_sobol.json')

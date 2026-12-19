@@ -61,5 +61,5 @@ if __name__ == '__main__':
         scen, res = gen(seed)
         run(f'seed {seed} — all features', scen, res)
         run(f'seed {seed} — no exit features', scen, res, drop_exits=True)
-        np.savez(f'results_prim_band_seed{seed}.npz', res=res,
+        np.savez(f'results/results_prim_band_seed{seed}.npz', res=res,
                  **{n: np.array([s[n] for s in scen]) for n in ALL_NODES})

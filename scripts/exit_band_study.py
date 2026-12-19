@@ -39,6 +39,6 @@ scan_arm('joint', lambda s: {'33': s, '34': s}, GRID)
 scan_arm('exit33_only', lambda s: {'33': s, '34': 0.0}, GRID)
 scan_arm('exit34_only', lambda s: {'33': 0.0, '34': s}, GRID)
 
-with open('results_exit_band_scan.json', 'w') as f:
+with open('results/results_exit_band_scan.json', 'w') as f:
     json.dump(OUT, f, indent=2)
-print('saved results_exit_band_scan.json')
+print('saved results/results_exit_band_scan.json')

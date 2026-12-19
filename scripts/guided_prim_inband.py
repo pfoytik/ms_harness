@@ -29,7 +29,7 @@ N_MIN, ALPHA = 50, 0.05
 
 
 def load_band(seed):
-    d = np.load(f"results_prim_band_seed{seed}.npz")
+    d = np.load(f"results/results_prim_band_seed{seed}.npz")
     nodes = [str(i) for i in range(1, 35) if str(i) in d]
     X = np.column_stack([d[n] for n in nodes])
     res = d["res"]
@@ -113,8 +113,8 @@ def main():
                       f"recall={r['recall_crit']:.3f} BR={r['bias_ratio']} CI={r['completeness']:.3f}",
                       flush=True)
 
-    Path("results_guided_prim_inband.json").write_text(json.dumps(results, indent=2))
-    print("\nsaved results_guided_prim_inband.json")
+    Path("results/results_guided_prim_inband.json").write_text(json.dumps(results, indent=2))
+    print("\nsaved results/results_guided_prim_inband.json")
 
 
 if __name__ == "__main__":

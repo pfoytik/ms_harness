@@ -40,7 +40,7 @@ for j in range(D):
     fAB.append(run_matrix(ABj, f'AB {feats[j]}'))
 fAB = np.array(fAB)  # D x N
 
-np.savez('results_sobol_singles_band.npz', fA=fA, fB=fB, fAB=fAB, feats=feats)
+np.savez('results/results_sobol_singles_band.npz', fA=fA, fB=fB, fAB=fAB, feats=feats)
 
 varY = np.var(np.concatenate([fA, fB]))
 S1 = np.array([1 - np.mean((fB - fAB[j])**2) / (2 * varY) for j in range(D)])

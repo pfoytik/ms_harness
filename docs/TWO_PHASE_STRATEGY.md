@@ -95,7 +95,7 @@ do(+1)−do(−1) = −2.78 pts resilience, 95% CI [−2.82, −2.74]; crit-rate
 
 **Nominal-CPT causal check** (ancestral sampling, N=20,000 per clamp): do(26) moves P(exit 34 compromised) by **+0.139**; P(exit 33) by −0.018 (nil). Siblings are flat: 27 → 34: +0.018; 29 → 34: −0.047; 31 → 34: −0.009. Node 26 is the only near-exit node with a real net pull on exit 34 — consistent with PRIM boxes repeatedly selecting it.
 
-**In-band Sobol singles** (`scripts/node26_sobol_singles.py`, Saltelli design, N=2048 base scenarios ×(2D+2) evals, 1000 walkers, bootstrap CIs; saved to `results_sobol_singles_band.npz`):
+**In-band Sobol singles** (`scripts/node26_sobol_singles.py`, Saltelli design, N=2048 base scenarios ×(2D+2) evals, 1000 walkers, bootstrap CIs; saved to `results/results_sobol_singles_band.npz`):
 
 | node | S1 (Jansen) | S1 (Saltelli) | ST [95% CI] |
 |---|---|---|---|
@@ -129,4 +129,4 @@ do(+1)−do(−1) = −2.78 pts resilience, 95% CI [−2.82, −2.74]; crit-rate
 
 Phase 1 gives the boundary result (exit gate + band + mid-ladder decider). Phase 2 gives the "surprising critical scenarios" result: criticals a severity-driven, exit-focused prior ranks lowest, formed by mid-ladder loading at the low edge of the contested band — quantified by SP, demonstrated by PRIM with and without exit features, triangulated by Sobol (ST ranking + bootstrap CIs), replicated across seeds. PRIM supplies the SME-readable ranges; Sobol supplies the confidence.
 
-Artifacts: `scripts/prim_band_test.py`, `prim_band_curve.py`, `sp_prim_band.py`, `results_prim_band_seed{777,424242}.npz`, `scripts/bnbn_sim.py`; Sobol side: `exit_band_study.py`, `exit_band_attribution.py`, `sobol_bootstrap.py`, `sobol_highN.py`; node-26 check: `scripts/node26_counterfactual.py`, `scripts/node26_sobol_singles.py`, `scripts/node26_box_ablation.py`, `results_sobol_singles_band.npz`.
+Artifacts: `scripts/prim_band_test.py`, `prim_band_curve.py`, `sp_prim_band.py`, `results_prim_band_seed{777,424242}.npz`, `scripts/bnbn_sim.py`; Sobol side: `exit_band_study.py`, `exit_band_attribution.py`, `sobol_bootstrap.py`, `sobol_highN.py`; node-26 check: `scripts/node26_counterfactual.py`, `scripts/node26_sobol_singles.py`, `scripts/node26_box_ablation.py`, `results/results_sobol_singles_band.npz`.

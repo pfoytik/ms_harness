@@ -17,7 +17,7 @@ MID = ['10', '11', '12', '13']
 ENTRY = [str(i) for i in range(1, 10)]
 
 def load(seed):
-    d = np.load(f'results_prim_band_seed{seed}.npz')
+    d = np.load(f'results/results_prim_band_seed{seed}.npz')
     nodes = [str(i) for i in range(1, 35) if str(i) in d]
     X = {n: d[n] for n in nodes}
     res = d['res']
