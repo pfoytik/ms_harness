@@ -406,6 +406,7 @@ def status(config, db):
     t.add_row("Sweeps completed",    str(summary["sweeps"]))
     t.add_row("Scenarios complete",  str(summary["scenarios_complete"]))
     t.add_row("Scenarios pending",   str(summary["scenarios_pending"]))
+    t.add_row("Scenarios failed",    str(summary.get("scenarios_failed", 0)))
     t.add_row("Findings stored",     str(summary["findings"]))
     console.print(t)
 
@@ -575,6 +576,153 @@ def sobol(config, db, n_base, bootstrap, seed, analyze_only, workers, timeout):
     store.save_finding(db, sweep_id, report)
     console.print("\n[dim]Finding saved. Note: Sobol' indices describe THIS ensemble "
                   "(config input ranges), not universal model behavior.[/dim]")
+
+def _regenerate_design(cfg: dict, sweep: dict) -> list[dict] | None:
+    """Rebuild a Morris/Sobol' design from its sweep notes (both are deterministic
+    given the input specs and seed). Used for sweeps created before plans were
+    stored. Returns None if the sweep type can't be regenerated."""
+    try:
+        notes = json.loads(sweep.get("notes") or "{}")
+    except (TypeError, json.JSONDecodeError):
+        return None
+    specs = _load_input_specs(cfg)
+    if sweep["sweep_type"] == "morris" and "morris" in notes:
+        m = notes["morris"]
+        scen, _ = morris_mod.morris_design(specs, m["trajectories"], m["levels"], m.get("seed"),
+                                           pool_multiplier=m.get("pool_multiplier", 6))
+        return scen
+    if sweep["sweep_type"] == "sobol" and "sobol" in notes:
+        scen, _ = sobol_mod.saltelli_matrices(specs, notes["sobol"].get("requested_n",
+                                              notes["sobol"]["n_base"]), notes.get("seed"))
+        return scen
+    return None
+
+
+@cli.command()
+@click.option("--config", required=True, help="Path to the harness_config.json the sweep was run with")
+@click.option("--db",     required=True, help="SQLite samples DB; a bare filename is looked up in db/")
+@click.option("--sweep",  "sweep_id", default=None, type=int,
+              help="Sweep to resume (default: latest sweep with unfinished scenarios).")
+@click.option("--include-failed/--pending-only", default=True, show_default=True,
+              help="Also re-run scenarios marked failed.")
+@click.option("--dry-run", is_flag=True, help="Show what would be re-run, then exit.")
+@click.option("--no-analyze", is_flag=True, help="Don't run the sweep's analysis afterwards.")
+@click.option("--bootstrap", default=1000, show_default=True,
+              help="Bootstrap resamples for the Morris/Sobol' CIs (match the original command).")
+@click.option("--workers", default=None, type=int,
+              help="Parallel scenario workers (default: min(16, cpu_count)). 1 = sequential.")
+@click.option("--timeout", default=120, show_default=True,
+              help="Per-scenario wall-clock limit in seconds.")
+def resume(config, db, sweep_id, include_failed, dry_run, no_analyze, bootstrap, workers, timeout):
+    """Re-run the unfinished scenarios of an interrupted sweep, keeping their IDs.
+
+    Scenario IDs (= design order) are preserved, so Morris trajectories and the
+    Sobol' A/B/AB matrices stay intact. Planned inputs come from scenario_plan;
+    Morris/Sobol' sweeps from before plans were stored are rebuilt from their
+    seed and checked against already-completed scenarios. Afterwards Morris and
+    Sobol' sweeps are analyzed as 'screen'/'sobol' would; for an interrupted
+    'run' campaign only the sweep itself is completed (start the next sweeps
+    with 'run' again).
+    """
+    db = _resolve_db(db)
+    console.print(BANNER)
+    cfg = _load_config(config)
+    store.init_db(db)
+
+    if sweep_id is None:
+        sweep_id = store.latest_unfinished_sweep(db)
+        if sweep_id is None:
+            console.print("[green]Nothing to resume: every sweep is complete.[/green]")
+            return
+    sweep = store.get_sweep(db, sweep_id)
+    if sweep is None:
+        raise SystemExit(f"No sweep {sweep_id} in {db}")
+
+    rows = store.sweep_scenarios(db, sweep_id)
+    todo_status = {"pending", "failed"} if include_failed else {"pending"}
+    todo = [r for r in rows if r["status"] in todo_status]
+    n_done = sum(r["status"] == "complete" for r in rows)
+
+    # Fill in plans that weren't stored (sweeps from before resume support).
+    if any(r["plan"] is None for r in todo):
+        design = _regenerate_design(cfg, sweep)
+        if design is None:
+            raise SystemExit(
+                f"Sweep {sweep_id} ({sweep['sweep_type']}) has scenarios without stored inputs "
+                "and its design can't be regenerated (only Morris/Sobol' sweeps can).")
+        if len(design) != len(rows):
+            raise SystemExit(f"Regenerated design has {len(design)} points but the sweep has "
+                             f"{len(rows)} scenario rows — wrong --config?")
+        # Verify against completed scenarios before trusting it.
+        checked = 0
+        for pos, r in enumerate(rows):
+            if r["status"] == "complete":
+                got = store.scenario_inputs(db, r["scenario_id"])
+                want = design[pos]
+                if set(got) != set(want) or any(abs(got[k] - want[k]) > 1e-9 * max(1.0, abs(want[k]))
+                                                for k in want):
+                    raise SystemExit(f"Regenerated design does not match completed scenario "
+                                     f"{r['scenario_id']} — wrong --config or seed; not resuming.")
+                checked += 1
+        for pos, r in enumerate(rows):
+            if r["plan"] is None:
+                r["plan"] = design[pos]
+        console.print(f"[dim]Rebuilt {sweep['sweep_type']} design from sweep notes; "
+                      f"verified against {checked} completed scenario(s).[/dim]")
+
+    console.print(Panel(
+        f"[bold]Resume sweep {sweep_id}[/bold] ({sweep['sweep_type']})\n"
+        f"{n_done}/{len(rows)} complete, {len(todo)} to run "
+        f"({sum(r['status'] == 'failed' for r in todo)} previously failed)",
+        style="blue"))
+    for r in todo[:10]:
+        if r["last_error"]:
+            console.print(f"[dim]  {r['scenario_id']}: last error: {r['last_error'][-200:]}[/dim]")
+    if dry_run:
+        console.print("[dim]Dry run — nothing executed.[/dim]")
+        return
+
+    if todo:
+        try:
+            runner.run_batch(cfg, [r["plan"] for r in todo], sweep_id, db,
+                             workers=_resolve_workers(workers), timeout=timeout,
+                             scenario_ids=[r["scenario_id"] for r in todo])
+        except runner.DBBusyError as e:
+            console.print(f"[red]Not resuming:[/red] {e}")
+            sys.exit(1)
+    n_ok = store.count_complete(db, sweep_id)
+    store.complete_sweep(db, sweep_id, n_ok)
+    console.print(f"\n[green]✓ {n_ok}/{len(rows)} scenarios complete[/green]")
+    if n_ok != len(rows):
+        console.print("[yellow]Still incomplete — fix the failures and resume again.[/yellow]")
+        sys.exit(1)
+    if no_analyze:
+        return
+
+    notes = json.loads(sweep.get("notes") or "{}") if (sweep.get("notes") or "").startswith("{") else {}
+    metric = cfg["objective"]["critical_metric"]
+    if sweep["sweep_type"] == "morris":
+        m = notes["morris"]
+        report = morris_mod.analyze_sweep(db, sweep_id, notes.get("metric", metric),
+                                          m["trajectories"], m["levels"], m.get("seed"),
+                                          pool_multiplier=m.get("pool_multiplier", 6),
+                                          bootstrap=bootstrap, input_specs=_load_input_specs(cfg))
+        if "error" in report:
+            console.print(f"[red]{report['error']}[/red]"); sys.exit(1)
+        _print_morris(report)
+        store.save_finding(db, sweep_id, report)
+    elif sweep["sweep_type"] == "sobol":
+        report = sobol_mod.analyze_sweep(db, sweep_id, notes.get("metric", metric),
+                                         bootstrap=bootstrap, seed=12345)
+        if "error" in report:
+            console.print(f"[red]{report['error']}[/red]"); sys.exit(1)
+        _print_sobol(report)
+        store.save_finding(db, sweep_id, report)
+    else:
+        console.print(f"[dim]Sweep {sweep_id} ({sweep['sweep_type']}) is complete. "
+                      "Campaign-level resume (continuing a 'run' at its next sweep) is not "
+                      "supported yet.[/dim]")
+
 
 @cli.command()
 @click.option("--config", required=True, help="Path to harness_config.json")

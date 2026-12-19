@@ -38,3 +38,4 @@ db/*
 /counterfactual_pilot
 /kyla_*
 /bounded_lhs_*
+*.db.lock

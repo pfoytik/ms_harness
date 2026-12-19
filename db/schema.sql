@@ -99,3 +99,14 @@ CREATE TABLE IF NOT EXISTS critical_scenarios (
 
 CREATE INDEX IF NOT EXISTS idx_critical_scenarios_sweep ON critical_scenarios(sweep_id);
 CREATE INDEX IF NOT EXISTS idx_critical_scenarios_res   ON critical_scenarios(resilience);
+
+-- Resume support: each scenario's planned inputs are stored when the row is
+-- created (inputs/outputs tables are still written only on completion), plus
+-- the last error and attempt count, so 'harness.py resume' can re-run pending
+-- and failed scenarios with their original IDs (design order is preserved).
+CREATE TABLE IF NOT EXISTS scenario_plan (
+    scenario_id  INTEGER PRIMARY KEY REFERENCES scenarios(scenario_id),
+    inputs_json  TEXT    NOT NULL,
+    attempts     INTEGER NOT NULL DEFAULT 0,
+    last_error   TEXT
+);

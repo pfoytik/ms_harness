@@ -60,21 +60,121 @@ def list_sweeps(db_path: str) -> list[dict]:
 
 # ── Scenarios ─────────────────────────────────────────────────────────────────
 
-def create_scenario(db_path: str, sweep_id: int) -> int:
+def create_scenario(db_path: str, sweep_id: int, inputs: dict | None = None) -> int:
+    """Create a pending scenario row. If `inputs` is given, the planned inputs
+    are stored in scenario_plan so the scenario can be resumed later."""
     conn = _connect(db_path)
     cur = conn.execute(
         "INSERT INTO scenarios (sweep_id, status, created_at) VALUES (?,?,?)",
         (sweep_id, "pending", _now()),
     )
     sid = cur.lastrowid
+    if inputs is not None:
+        conn.execute(
+            "INSERT INTO scenario_plan (scenario_id, inputs_json) VALUES (?,?)",
+            (sid, json.dumps({k: float(v) for k, v in inputs.items()})),
+        )
     conn.commit()
     conn.close()
     return sid
 
 
+def create_scenarios(db_path: str, sweep_id: int, scenarios: list[dict]) -> list[int]:
+    """Create pending rows (with plans) for a whole design in one transaction,
+    in design order."""
+    conn = _connect(db_path)
+    ids = []
+    now = _now()
+    for inputs in scenarios:
+        cur = conn.execute(
+            "INSERT INTO scenarios (sweep_id, status, created_at) VALUES (?,?,?)",
+            (sweep_id, "pending", now),
+        )
+        ids.append(cur.lastrowid)
+        conn.execute(
+            "INSERT INTO scenario_plan (scenario_id, inputs_json) VALUES (?,?)",
+            (cur.lastrowid, json.dumps({k: float(v) for k, v in inputs.items()})),
+        )
+    conn.commit()
+    conn.close()
+    return ids
+
+
+def mark_scenario_failed(db_path: str, scenario_id: int, error: str) -> None:
+    conn = _connect(db_path)
+    conn.execute(
+        "UPDATE scenarios SET status='failed', completed_at=? WHERE scenario_id=?",
+        (_now(), scenario_id),
+    )
+    conn.execute(
+        "INSERT INTO scenario_plan (scenario_id, inputs_json, attempts, last_error) "
+        "VALUES (?, '{}', 1, ?) ON CONFLICT(scenario_id) DO UPDATE SET "
+        "attempts = attempts + 1, last_error = excluded.last_error",
+        (scenario_id, (error or "")[-4000:]),
+    )
+    conn.commit()
+    conn.close()
+
+
+def sweep_scenarios(db_path: str, sweep_id: int) -> list[dict]:
+    """All scenarios of a sweep in design (scenario_id) order, with status and
+    any stored plan: [{scenario_id, status, plan (dict|None), attempts, last_error}]."""
+    conn = _connect(db_path)
+    rows = conn.execute(
+        "SELECT s.scenario_id, s.status, p.inputs_json, p.attempts, p.last_error "
+        "FROM scenarios s LEFT JOIN scenario_plan p USING (scenario_id) "
+        "WHERE s.sweep_id=? ORDER BY s.scenario_id", (sweep_id,)).fetchall()
+    conn.close()
+    out = []
+    for r in rows:
+        plan = json.loads(r["inputs_json"]) if r["inputs_json"] else None
+        out.append({"scenario_id": r["scenario_id"], "status": r["status"],
+                    "plan": plan or None, "attempts": r["attempts"] or 0,
+                    "last_error": r["last_error"]})
+    return out
+
+
+def scenario_inputs(db_path: str, scenario_id: int) -> dict:
+    """Recorded inputs of a completed scenario."""
+    conn = _connect(db_path)
+    rows = conn.execute("SELECT parameter, value FROM inputs WHERE scenario_id=?",
+                        (scenario_id,)).fetchall()
+    conn.close()
+    return {r["parameter"]: r["value"] for r in rows}
+
+
+def get_sweep(db_path: str, sweep_id: int) -> dict | None:
+    conn = _connect(db_path)
+    row = conn.execute("SELECT * FROM sweeps WHERE sweep_id=?", (sweep_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def latest_unfinished_sweep(db_path: str) -> int | None:
+    """Most recent sweep that is still 'running' or has non-complete scenarios."""
+    conn = _connect(db_path)
+    row = conn.execute(
+        "SELECT sw.sweep_id FROM sweeps sw WHERE sw.status != 'complete' OR EXISTS ("
+        " SELECT 1 FROM scenarios s WHERE s.sweep_id = sw.sweep_id AND s.status != 'complete')"
+        " ORDER BY sw.sweep_id DESC LIMIT 1").fetchone()
+    conn.close()
+    return row[0] if row else None
+
+
+def count_complete(db_path: str, sweep_id: int) -> int:
+    conn = _connect(db_path)
+    n = conn.execute("SELECT COUNT(*) FROM scenarios WHERE sweep_id=? AND status='complete'",
+                     (sweep_id,)).fetchone()[0]
+    conn.close()
+    return n
+
+
 def write_scenario_result(db_path: str, scenario_id: int,
                           inputs: dict, outputs: dict) -> None:
     conn = _connect(db_path)
+    # A resumed scenario may have partial rows from an interrupted write.
+    conn.execute("DELETE FROM inputs  WHERE scenario_id=?", (scenario_id,))
+    conn.execute("DELETE FROM outputs WHERE scenario_id=?", (scenario_id,))
     conn.executemany(
         "INSERT INTO inputs (scenario_id, parameter, value) VALUES (?,?,?)",
         [(scenario_id, k, float(v)) for k, v in inputs.items()],
@@ -183,12 +283,14 @@ def db_summary(db_path: str) -> dict:
     n_sweeps   = conn.execute("SELECT COUNT(*) FROM sweeps").fetchone()[0]
     n_complete = conn.execute("SELECT COUNT(*) FROM scenarios WHERE status='complete'").fetchone()[0]
     n_pending  = conn.execute("SELECT COUNT(*) FROM scenarios WHERE status='pending'").fetchone()[0]
+    n_failed   = conn.execute("SELECT COUNT(*) FROM scenarios WHERE status='failed'").fetchone()[0]
     n_findings = conn.execute("SELECT COUNT(*) FROM findings").fetchone()[0]
     conn.close()
     return {
         "sweeps": n_sweeps,
         "scenarios_complete": n_complete,
         "scenarios_pending": n_pending,
+        "scenarios_failed": n_failed,
         "findings": n_findings,
     }
 
