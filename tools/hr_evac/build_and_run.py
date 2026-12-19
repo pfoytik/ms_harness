@@ -32,19 +32,24 @@ def sigmoid_pct(duration):
     return [r / tot for r in rates]
 
 
-def write_departures(src, dst, hours, scale):
+def write_departures(src, dst, hours, new_demand):
+    """Write the departure schedule. Each TAZ's total departures are set to
+    new_demand[taz] (its TAZ_Demand in the case's scenario.xml): the engine only
+    creates vehicles while a TAZ has vehicles remaining from TAZ_Demand, and a
+    TAZ counts as evacuated only when that reaches zero, so the two must agree."""
     root = ET.parse(src).getroot()
-    if hours == 8:
-        # keep the original calibrated 8-hr shape, only scale
-        for d in root.findall("Departure"):
-            e = d.find("Departure_Rate")
-            e.text = repr(round(float(e.text) * scale, 6))
-        ET.ElementTree(root).write(dst, encoding="UTF-8", xml_declaration=True)
-        return
     totals = {}
     for d in root.findall("Departure"):
         tid = d.findtext("TAZ_ID")
         totals[tid] = totals.get(tid, 0.0) + float(d.findtext("Departure_Rate"))
+    factor = {t: (new_demand.get(t, tot) / tot if tot > 0 else 0.0) for t, tot in totals.items()}
+    if hours == 8:
+        # keep the original calibrated 8-hr shape, rescaled per TAZ
+        for d in root.findall("Departure"):
+            e = d.find("Departure_Rate")
+            e.text = repr(round(float(e.text) * factor[d.findtext("TAZ_ID")], 6))
+        ET.ElementTree(root).write(dst, encoding="UTF-8", xml_declaration=True)
+        return
     pct = sigmoid_pct(hours)
     new = ET.Element("Departures")
     for tid, tot in totals.items():
@@ -53,8 +58,40 @@ def write_departures(src, dst, hours, scale):
             ET.SubElement(d, "TAZ_ID").text = tid
             ET.SubElement(d, "From_Time").text = str(h * 3600)
             ET.SubElement(d, "To_Time").text = str(h * 3600 + 3599)
-            ET.SubElement(d, "Departure_Rate").text = repr(round(tot * scale * pct[h], 6))
+            ET.SubElement(d, "Departure_Rate").text = repr(round(tot * factor[tid] * pct[h], 6))
     ET.ElementTree(new).write(dst, encoding="UTF-8", xml_declaration=True)
+
+
+TAZ_BLOCK = re.compile(r"<Impacted_TAZ>.*?</Impacted_TAZ>", re.S)
+
+
+def scale_scenario_demand(sc, scale):
+    """Scale TAZ_Demand (and Evacuee_Group Group_Demand, kept summing exactly to
+    the new TAZ total) in scenario.xml text. Returns (new_text, {taz_id: new_demand})."""
+    new_demand = {}
+
+    def fix(m):
+        blk = m.group(0)
+        tid = re.search(r"<TAZ_ID>(\d+)</TAZ_ID>", blk).group(1)
+        old = int(re.search(r"<TAZ_Demand>(\d+)</TAZ_Demand>", blk).group(1))
+        new = int(round(old * scale))
+        new_demand[tid] = new
+        blk = re.sub(r"<TAZ_Demand>\d+</TAZ_Demand>", f"<TAZ_Demand>{new}</TAZ_Demand>", blk, count=1)
+        groups = [int(x) for x in re.findall(r"<Group_Demand>(\d+)</Group_Demand>", blk)]
+        if groups:
+            gsum = sum(groups)
+            target = new if gsum == old else int(round(gsum * scale))
+            # largest-remainder rounding so the groups still sum exactly to target
+            raw = [g * scale for g in groups]
+            vals = [int(math.floor(r)) for r in raw]
+            for i in sorted(range(len(raw)), key=lambda i: raw[i] - vals[i], reverse=True)[:target - sum(vals)]:
+                vals[i] += 1
+            it = iter(vals)
+            blk = re.sub(r"<Group_Demand>\d+</Group_Demand>",
+                         lambda _m: f"<Group_Demand>{next(it)}</Group_Demand>", blk)
+        return blk
+
+    return TAZ_BLOCK.sub(fix, sc), new_demand
 
 
 def write_background(src, dst, mult):
@@ -70,14 +107,23 @@ def build_case(spec, out):
     for f in STATIC:
         os.symlink(os.path.realpath(os.path.join(base, f)), os.path.join(out, f))
 
+    sc_src = os.path.join(base, "scenario.xml")
+    scale = spec["demand_scale"]
+    sc = None
+    new_demand = {}
+    if scale != 1.0 or spec["closed_links"]:
+        sc = open(sc_src).read()
+    if scale != 1.0:
+        sc, new_demand = scale_scenario_demand(sc, scale)
+
     # departures
-    if spec["response_hours"] == 8 and spec["demand_scale"] == 1.0:
+    if spec["response_hours"] == 8 and scale == 1.0:
         os.symlink(os.path.realpath(os.path.join(base, "departure_schedules.xml")),
                    os.path.join(out, "departure_schedules.xml"))
     else:
         write_departures(os.path.join(base, "departure_schedules.xml"),
                          os.path.join(out, "departure_schedules.xml"),
-                         spec["response_hours"], spec["demand_scale"])
+                         spec["response_hours"], new_demand)
 
     # background traffic
     if spec["background_mult"] == 1.0:
@@ -89,15 +135,15 @@ def build_case(spec, out):
                          spec["background_mult"])
 
     # closures: one hour-0 permanent Evolved_Network block (same-hour blocks must be merged)
-    sc_src = os.path.join(base, "scenario.xml")
     if spec["closed_links"]:
-        sc = open(sc_src).read()
         if sc.count("<Evolved_Networks />") != 1:
             raise RuntimeError("base scenario.xml must have exactly one empty <Evolved_Networks />")
         blk = ("<Evolved_Networks><Evolved_Network><From_Time>0</From_Time><Removed_Links>"
                + "".join(f"<Removed_Link><Link_ID>{l}</Link_ID></Removed_Link>" for l in spec["closed_links"])
                + "</Removed_Links></Evolved_Network></Evolved_Networks>")
-        open(os.path.join(out, "scenario.xml"), "w").write(sc.replace("<Evolved_Networks />", blk))
+        sc = sc.replace("<Evolved_Networks />", blk)
+    if sc is not None:
+        open(os.path.join(out, "scenario.xml"), "w").write(sc)
     else:
         os.symlink(os.path.realpath(sc_src), os.path.join(out, "scenario.xml"))
 
@@ -119,13 +165,20 @@ Background_Traffic_Proportions_File={o}/background_traffic_proportions.xml
 Regional_Min_Light_Cycle_Length=15
 Local_Min_Light_Cycle_Length=10
 """)
+    if new_demand:
+        return sum(new_demand.values())
+    return sum(int(x) for x in re.findall(r"<TAZ_Demand>(\d+)</TAZ_Demand>",
+                                          sc if sc is not None else open(sc_src).read()))
 
 
-def extract(out, closed_links):
+ENGINE_INCOMPLETE_EVAC = 100  # AppSettings.SIMULATION_COMPLETED_INCOMPLETE_EVAC
+
+
+def extract(out, closed_links, stranded_clearance_h=120.0):
     """Same definitions as closure_weekend/extract.py (clearance = first Zone_Status
     sample with zero vehicles remaining in every zone)."""
     comp = os.path.join(out, "comp")
-    clear_s, last_h, closed_veh = None, 0, 0
+    clear_s, last_h, closed_veh, remaining = None, 0, 0, 0
     hours = sorted(int(h) for h in os.listdir(comp) if h.isdigit()) if os.path.isdir(comp) else []
     if hours:
         last_h = hours[-1]
@@ -135,7 +188,8 @@ def extract(out, closed_links):
         except Exception:
             continue
         for s in r.findall("Zone_Vehicle_Sample"):
-            if sum(int(z.findtext("Number_of_Vehicles_Remaining")) for z in s.findall("Zone_Data")) == 0:
+            remaining = sum(int(z.findtext("Number_of_Vehicles_Remaining")) for z in s.findall("Zone_Data"))
+            if remaining == 0:
                 clear_s = int(s.findtext("To_Time"))
                 break
         if clear_s is not None:
@@ -150,9 +204,20 @@ def extract(out, closed_links):
     log = open(os.path.join(out, "sim.log"), errors="ignore").read()
     nets = [int(x) for x in re.findall(r"Total vehicles in simulation: (\d+)", log)]
     cleared = clear_s is not None
+    stranded = (not cleared) and "Evacuated?: False" in log and log.rstrip().endswith(
+        f"Finished {ENGINE_INCOMPLETE_EVAC}")
+    if cleared:
+        clearance = clear_s / 3600.0
+    elif stranded:
+        # Network emptied with zones still holding vehicles that can't be routed:
+        # never clears. Use the penalty value (default = the engine's 120 h cap).
+        clearance = float(stranded_clearance_h)
+    else:
+        clearance = float(last_h)  # still running at the sim cap: censored there
     return {
-        # never-cleared runs are censored at the last simulated hour
-        "clearance_h": (clear_s / 3600.0) if cleared else float(last_h),
+        "clearance_h": clearance,
+        "stranded": 1.0 if stranded else 0.0,
+        "stranded_veh": float(remaining if not cleared else 0),
         "cleared": 1.0 if cleared else 0.0,
         "last_hour": float(last_h),
         "peak_in_network": float(max(nets) if nets else 0),
@@ -166,7 +231,7 @@ def main():
     spec_path, scen_id, out = sys.argv[1], sys.argv[2], sys.argv[3]
     spec = json.load(open(spec_path))
     os.makedirs(out, exist_ok=True)
-    build_case(spec, out)
+    demand_total = build_case(spec, out)
 
     t0 = time.time()
     with open(os.path.join(out, "sim.log"), "w") as logf:
@@ -176,7 +241,12 @@ def main():
     runtime = time.time() - t0
 
     try:
-        res = extract(out, spec["closed_links"]) if rc == 0 else None
+        ok_rc = (0, ENGINE_INCOMPLETE_EVAC)
+        res = extract(out, spec["closed_links"], spec.get("stranded_clearance_h", 120.0)) \
+            if rc in ok_rc else None
+        if res is not None:
+            res["demand_total"] = float(demand_total)
+            rc = 0
     except Exception as e:
         res, rc = None, rc or 97
         print(f"extract failed: {e}", file=sys.stderr)
