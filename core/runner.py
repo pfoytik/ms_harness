@@ -9,6 +9,7 @@ analyzers rely on); simulations and tool I/O happen in workers; results are
 written back to SQLite from the main thread as futures complete.
 """
 
+import fcntl
 import importlib.util
 import os
 import shutil
@@ -20,7 +21,7 @@ from pathlib import Path
 
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 
-from .store import create_scenario, write_scenario_result
+from .store import create_scenarios, mark_scenario_failed, write_scenario_result
 
 
 def _load_adapter(adapter_name: str):
@@ -35,14 +36,35 @@ def _load_adapter(adapter_name: str):
     return mods["input_processor"], mods["output_processor"]
 
 
+class DBBusyError(RuntimeError):
+    pass
+
+
+def _lock_db(db_path: str):
+    """Exclusive advisory lock (<db>.lock) held while scenarios run, so a
+    'resume' can't re-run scenarios another live process is still running."""
+    f = open(f"{db_path}.lock", "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        raise DBBusyError(f"another harness process is running scenarios on {db_path} "
+                          f"(lock {db_path}.lock is held); wait for it or stop it first")
+    f.seek(0); f.truncate(); f.write(f"{os.getpid()}\n"); f.flush()
+    return f
+
+
 def run_batch(config: dict, scenarios: list[dict], sweep_id: int, db_path: str,
-              workers: int = 1, timeout: int = 120, keep_workdirs: bool = False) -> int:
+              workers: int = 1, timeout: int = 120, keep_workdirs: bool = False,
+              scenario_ids: list[int] | None = None) -> int:
     """
     Execute a batch of scenarios against the M&S tool.
 
     workers: concurrent simulations (1 = sequential, old behaviour).
     timeout: per-scenario wall-clock limit in seconds.
     keep_workdirs: debugging aid — keep per-scenario temp dirs instead of deleting.
+    scenario_ids: re-run existing scenario rows (resume) instead of creating new
+                  ones; must align 1:1 with `scenarios`.
 
     Returns number of successfully completed scenarios.
     """
@@ -57,10 +79,15 @@ def run_batch(config: dict, scenarios: list[dict], sweep_id: int, db_path: str,
     input_proc, output_proc = _load_adapter(adapter_name)
 
     workers = max(1, int(workers))
+    lock = _lock_db(db_path)  # released when this function returns or the process dies
 
     # Pre-create scenario rows in design order (analysis reconstructs the
-    # design from ORDER BY scenario_id).
-    scenario_ids = [create_scenario(db_path, sweep_id) for _ in scenarios]
+    # design from ORDER BY scenario_id). Planned inputs are stored with each
+    # row so an interrupted sweep can be resumed ('harness.py resume').
+    if scenario_ids is None:
+        scenario_ids = create_scenarios(db_path, sweep_id, scenarios)
+    elif len(scenario_ids) != len(scenarios):
+        raise ValueError("scenario_ids must align 1:1 with scenarios")
 
     def run_one(i: int):
         scenario, scenario_id = scenarios[i], scenario_ids[i]
@@ -103,6 +130,7 @@ def run_batch(config: dict, scenarios: list[dict], sweep_id: int, db_path: str,
                 n_ok += 1
             else:
                 failures.append((scenario_id, err))
+                mark_scenario_failed(db_path, scenario_id, err)
                 progress.console.print(f"[yellow]  scenario {scenario_id} failed: {err}[/yellow]")
             if not keep_workdirs:
                 shutil.rmtree(workdir, ignore_errors=True)
@@ -141,6 +169,18 @@ def smoke_test(config: dict) -> dict:
     input_specs = input_proc.discover_inputs(adapter_config)
     nominal     = {s["id"]: s["nominal"] for s in input_specs}
 
+    # Slow simulators: a passed nominal smoke run can be recorded in a JSON file
+    # (adapter_config.smoke_cache) so later commands don't repeat it serially.
+    cache = adapter_config.get("smoke_cache")
+    if cache and os.path.exists(cache):
+        import json
+        with open(cache) as f:
+            cached = json.load(f)
+        if cached.get("ok"):
+            os.unlink(input_proc.process(nominal, adapter_config))  # still checks the adapter builds a spec
+            return {"ok": True, "outputs": cached.get("outputs"),
+                    "n_inputs": len(input_specs), "cached": cache}
+
     with tempfile.TemporaryDirectory(prefix="harness_smoke_") as output_dir:
         input_path = None
         try:
@@ -148,7 +188,8 @@ def smoke_test(config: dict) -> dict:
             result = subprocess.run(
                 ["bash", runner_sh, input_path, "smoke", output_dir,
                  sampler_path, str(n_samples)],
-                capture_output=True, text=True, timeout=600,
+                capture_output=True, text=True,
+                timeout=int(adapter_config.get("smoke_timeout_s", 600)),
             )
             if result.returncode != 0:
                 return {"ok": False, "error": result.stderr.strip()}

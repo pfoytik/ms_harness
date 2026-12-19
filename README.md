@@ -126,6 +126,7 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 | `run`    | Run a sweep campaign: LHS → analyze → targeted follow-up loop |
 | `sobol`  | Saltelli/Sobol' ensemble → variance-based sensitivity indices with bootstrap CIs |
 | `screen` | Morris (elementary effects) screening — which inputs are worth Sobol/PRIM |
+| `resume` | Re-run the pending/failed scenarios of an interrupted sweep, keeping their IDs |
 | `status` | Show DB summary and latest findings |
 | `chat`   | Open AI conversation about current results |
 | `new`    | Onboarding conversation to generate a new config (requires API key) |
@@ -158,6 +159,40 @@ All scenario-running commands (`run`, `sobol`, `screen`) accept:
 
 - `--workers N` — run N simulations concurrently (default: `min(16, cpu_count)`; `1` = sequential). Scenario IDs are assigned in design order before dispatch, so Sobol/Morris analysis is unaffected. Simulation subprocesses are independent; SQLite writes happen on the main thread.
 - `--timeout SECONDS` — per-scenario wall-clock limit (default 120). Raise this for slow simulators (e.g. NS-3/SUMO runs of minutes).
+
+### `resume` — finish an interrupted sweep
+
+Every scenario's planned inputs are stored (table `scenario_plan`) when its row
+is created, and failed scenarios are marked `failed` with their last error. If a
+sweep is interrupted (crash, reboot, Ctrl+C) or some scenarios fail:
+
+```bash
+python harness.py resume --config <cfg> --db <db> --dry-run          # what would run
+python harness.py resume --config <cfg> --db <db> --workers 16 --timeout <s>
+```
+
+- Re-runs `pending` and (by default) `failed` scenarios of the latest unfinished
+  sweep (`--sweep N` to pick one) under their **original scenario IDs**, so
+  Morris trajectories and the Sobol' A/B/AB matrices stay intact; results are
+  identical to an uninterrupted run.
+- Then analyzes Morris and Sobol' sweeps as `screen`/`sobol` would (pass the
+  same `--bootstrap`). For an interrupted `run` campaign it completes the
+  current sweep only; restarting the campaign at its next sweep isn't supported yet.
+- Sweeps created before plans were stored: Morris/Sobol' designs are rebuilt
+  from the seed in the sweep notes and verified against the completed scenarios
+  (a mismatch, e.g. a different `--config`, is refused).
+- A lock (`<db>.lock`) is held while scenarios run, so `resume` refuses to start
+  while another harness process is still working on the same DB.
+- Use the same `--config` the sweep was created with.
+
+### Slow simulators
+
+- `--timeout` (per scenario, default 120 s) must exceed your longest run.
+- The nominal smoke run before `run`/`screen`/`sobol` uses
+  `adapter_config.smoke_timeout_s` (default 600 s).
+- `adapter_config.smoke_cache`: path to a JSON file recording a passed smoke
+  run (`{"ok": true, "outputs": {...}}`). If it exists, later commands skip the
+  serial smoke run (the adapter's `process()` is still exercised).
 
 ### `screen` — Morris elementary-effects screening
 
