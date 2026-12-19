@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""
+Build one evacuation case from a spec JSON, run the engine, extract metrics.
+
+usage: build_and_run.py SPEC_JSON SCENARIO_ID OUTPUT_DIR
+
+Writes OUTPUT_DIR/result_<SCENARIO_ID>.json and deletes the bulky engine
+output (comp/, temp/, scenario/departure/background copies). If spec
+archive_dir is set, sim.log + spec + result are copied there for debugging.
+"""
+
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+STATIC = ["links.xml", "nodes.xml", "segments.xml", "turnmove.xml"]
+K_TIMES_DURATION = 0.786 * 8  # same logistic fit as evacuation/gen_response_curve.py
+
+
+def sigmoid_pct(duration):
+    k = K_TIMES_DURATION / duration
+    c = duration / 2
+    F = lambda t: 1 / (1 + math.exp(-k * (t - c)))
+    rates = [F(h + 1) - F(h) for h in range(duration)]
+    tot = sum(rates)
+    return [r / tot for r in rates]
+
+
+def write_departures(src, dst, hours, scale):
+    root = ET.parse(src).getroot()
+    if hours == 8:
+        # keep the original calibrated 8-hr shape, only scale
+        for d in root.findall("Departure"):
+            e = d.find("Departure_Rate")
+            e.text = repr(round(float(e.text) * scale, 6))
+        ET.ElementTree(root).write(dst, encoding="UTF-8", xml_declaration=True)
+        return
+    totals = {}
+    for d in root.findall("Departure"):
+        tid = d.findtext("TAZ_ID")
+        totals[tid] = totals.get(tid, 0.0) + float(d.findtext("Departure_Rate"))
+    pct = sigmoid_pct(hours)
+    new = ET.Element("Departures")
+    for tid, tot in totals.items():
+        for h in range(hours):
+            d = ET.SubElement(new, "Departure")
+            ET.SubElement(d, "TAZ_ID").text = tid
+            ET.SubElement(d, "From_Time").text = str(h * 3600)
+            ET.SubElement(d, "To_Time").text = str(h * 3600 + 3599)
+            ET.SubElement(d, "Departure_Rate").text = repr(round(tot * scale * pct[h], 6))
+    ET.ElementTree(new).write(dst, encoding="UTF-8", xml_declaration=True)
+
+
+def write_background(src, dst, mult):
+    root = ET.parse(src).getroot()
+    for p in root.findall("Proportion"):
+        e = p.find("Background_Proportion")
+        e.text = repr(min(1.0, max(0.0, float(e.text) * mult)))
+    ET.ElementTree(root).write(dst, encoding="UTF-8", xml_declaration=True)
+
+
+def build_case(spec, out):
+    base = spec["base_dir"]
+    for f in STATIC:
+        os.symlink(os.path.realpath(os.path.join(base, f)), os.path.join(out, f))
+
+    # departures
+    if spec["response_hours"] == 8 and spec["demand_scale"] == 1.0:
+        os.symlink(os.path.realpath(os.path.join(base, "departure_schedules.xml")),
+                   os.path.join(out, "departure_schedules.xml"))
+    else:
+        write_departures(os.path.join(base, "departure_schedules.xml"),
+                         os.path.join(out, "departure_schedules.xml"),
+                         spec["response_hours"], spec["demand_scale"])
+
+    # background traffic
+    if spec["background_mult"] == 1.0:
+        os.symlink(os.path.realpath(os.path.join(base, "background_traffic_proportions.xml")),
+                   os.path.join(out, "background_traffic_proportions.xml"))
+    else:
+        write_background(os.path.join(base, "background_traffic_proportions.xml"),
+                         os.path.join(out, "background_traffic_proportions.xml"),
+                         spec["background_mult"])
+
+    # closures: one hour-0 permanent Evolved_Network block (same-hour blocks must be merged)
+    sc_src = os.path.join(base, "scenario.xml")
+    if spec["closed_links"]:
+        sc = open(sc_src).read()
+        if sc.count("<Evolved_Networks />") != 1:
+            raise RuntimeError("base scenario.xml must have exactly one empty <Evolved_Networks />")
+        blk = ("<Evolved_Networks><Evolved_Network><From_Time>0</From_Time><Removed_Links>"
+               + "".join(f"<Removed_Link><Link_ID>{l}</Link_ID></Removed_Link>" for l in spec["closed_links"])
+               + "</Removed_Links></Evolved_Network></Evolved_Networks>")
+        open(os.path.join(out, "scenario.xml"), "w").write(sc.replace("<Evolved_Networks />", blk))
+    else:
+        os.symlink(os.path.realpath(sc_src), os.path.join(out, "scenario.xml"))
+
+    sid = re.search(r"Scenario_ID=(\d+)", open(os.path.join(base, "settings.txt")).read()).group(1)
+    o = os.path.abspath(out)
+    with open(os.path.join(out, "settings.txt"), "w") as f:
+        f.write(f"""Scenario_ID={sid}
+Working_Directory={o}
+Num_Threads={spec['num_threads']}
+Stochastic=0
+accidentRun=0
+Scenario_Description_File={o}/scenario.xml
+Nodes_File={o}/nodes.xml
+Links_File={o}/links.xml
+Segments_File={o}/segments.xml
+Turnmove_File={o}/turnmove.xml
+Departure_Schedules_File={o}/departure_schedules.xml
+Background_Traffic_Proportions_File={o}/background_traffic_proportions.xml
+Regional_Min_Light_Cycle_Length=15
+Local_Min_Light_Cycle_Length=10
+""")
+
+
+def extract(out, closed_links):
+    """Same definitions as closure_weekend/extract.py (clearance = first Zone_Status
+    sample with zero vehicles remaining in every zone)."""
+    comp = os.path.join(out, "comp")
+    clear_s, last_h, closed_veh = None, 0, 0
+    hours = sorted(int(h) for h in os.listdir(comp) if h.isdigit()) if os.path.isdir(comp) else []
+    if hours:
+        last_h = hours[-1]
+    for h in hours:
+        try:
+            r = ET.parse(f"{comp}/{h}/Zone_Status.xml").getroot()
+        except Exception:
+            continue
+        for s in r.findall("Zone_Vehicle_Sample"):
+            if sum(int(z.findtext("Number_of_Vehicles_Remaining")) for z in s.findall("Zone_Data")) == 0:
+                clear_s = int(s.findtext("To_Time"))
+                break
+        if clear_s is not None:
+            break
+    links = set(closed_links)
+    if hours and links:
+        for _, el in ET.iterparse(f"{comp}/{hours[-1]}/Network_Performance.xml"):
+            if el.tag == "Segment_Data":
+                if el.findtext("Segment_ID") in links:
+                    closed_veh = max(closed_veh, int(el.findtext("Throughput")))
+                el.clear()
+    log = open(os.path.join(out, "sim.log"), errors="ignore").read()
+    nets = [int(x) for x in re.findall(r"Total vehicles in simulation: (\d+)", log)]
+    cleared = clear_s is not None
+    return {
+        # never-cleared runs are censored at the last simulated hour
+        "clearance_h": (clear_s / 3600.0) if cleared else float(last_h),
+        "cleared": 1.0 if cleared else 0.0,
+        "last_hour": float(last_h),
+        "peak_in_network": float(max(nets) if nets else 0),
+        "veh_hours_in_network": float(sum(nets)),
+        "closed_link_veh": float(closed_veh),
+        "nopath_msgs": float(log.count("No paths to any")),
+    }
+
+
+def main():
+    spec_path, scen_id, out = sys.argv[1], sys.argv[2], sys.argv[3]
+    spec = json.load(open(spec_path))
+    os.makedirs(out, exist_ok=True)
+    build_case(spec, out)
+
+    t0 = time.time()
+    with open(os.path.join(out, "sim.log"), "w") as logf:
+        rc = subprocess.call(["timeout", "--kill-after=60", spec["engine_timeout"],
+                              spec["engine"], os.path.join(out, "settings.txt")],
+                             stdout=logf, stderr=subprocess.STDOUT)
+    runtime = time.time() - t0
+
+    try:
+        res = extract(out, spec["closed_links"]) if rc == 0 else None
+    except Exception as e:
+        res, rc = None, rc or 97
+        print(f"extract failed: {e}", file=sys.stderr)
+    if res is not None:
+        res["runtime_s"] = round(runtime, 1)
+        json.dump(res, open(os.path.join(out, f"result_{scen_id}.json"), "w"), indent=1)
+
+    if spec.get("archive_dir"):
+        a = os.path.join(spec["archive_dir"], f"{time.strftime('%Y%m%d_%H%M%S')}_{scen_id}")
+        os.makedirs(a, exist_ok=True)
+        shutil.copy(spec_path, os.path.join(a, "spec.json"))
+        shutil.copy(os.path.join(out, "sim.log"), a)
+        if res is not None:
+            shutil.copy(os.path.join(out, f"result_{scen_id}.json"), a)
+
+    for d in ("comp", "temp"):
+        shutil.rmtree(os.path.join(out, d), ignore_errors=True)
+    for f in os.listdir(out):
+        if f.endswith(".xml") or f.startswith("outputAnalyzer"):
+            os.unlink(os.path.join(out, f))
+
+    if rc != 0:
+        tail = open(os.path.join(out, "sim.log"), errors="ignore").read()[-1500:]
+        print(f"engine exit {rc} after {runtime:.0f}s\n{tail}", file=sys.stderr)
+        sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main()

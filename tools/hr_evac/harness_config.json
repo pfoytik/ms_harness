@@ -1,0 +1,171 @@
+{
+  "project": {
+    "name": "Hampton Roads evacuation - critical scenario discovery",
+    "created": "2026-12-19",
+    "description": "Combinations of hour-0 closures, response-curve length, demand and background traffic that push clearance time past the threshold, on one fixed base scenario."
+  },
+  "tool": {
+    "name": "RTE-PM Evacuation Simulation Engine (closure build)",
+    "version": "net8.0 2026-11-20",
+    "domain": "hurricane evacuation traffic simulation",
+    "description": "Mesoscopic evacuation simulation of Hampton Roads, VA. Hourly departure schedules per TAZ are assigned to A* paths subject to path capacity; output is the time until every zone is empty.",
+    "adapter": "hr_evac",
+    "adapter_config": {
+      "scenarios_root": "/path/to/Simulation_Engine_Inputs",
+      "base_scenario": "ES-22",
+      "engine": "/path/to/engine_closures/EvacuationSimulationEngine",
+      "closures_file": "/path/to/closure_weekend/closures.json",
+      "closures": [
+        "HRBT_NB",
+        "MMMBT_NB",
+        "DowntownTunnel_WB",
+        "JRB",
+        "I64_WB_Williamsburg",
+        "US58_WB_Suffolk",
+        "US460_WB",
+        "US17_NB_Gloucester"
+      ],
+      "closure_threshold": 0.75,
+      "response_hours_range": [
+        2,
+        24
+      ],
+      "demand_scale_range": [
+        0.8,
+        1.2
+      ],
+      "background_mult_range": [
+        0.5,
+        1.5
+      ],
+      "num_threads": 3,
+      "engine_timeout": "7h",
+      "smoke_timeout_s": 25200,
+      "smoke_cache": "",
+      "archive_dir": ""
+    }
+  },
+  "inputs": {
+    "discovery": "dynamic",
+    "description": "3 continuous knobs (response_hours, demand_scale, background_mult) + 8 hour-0 closure toggles (closed iff value > 0.75, i.e. 25% chance each under LHS).",
+    "sme_notes": "Closures of the HRBT and the I-64 Williamsburg section are expected to dominate; higher demand is expected to lengthen clearance. Longer response curves lengthen clearance mainly for fast (<25 h) scenarios like ES-22."
+  },
+  "outputs": [
+    {
+      "id": "clearance_h",
+      "description": "Hours until every zone is empty; censored at last simulated hour if never cleared",
+      "type": "float",
+      "range": [
+        0,
+        200
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "cleared",
+      "description": "1 if all zones emptied, 0 if censored",
+      "type": "float",
+      "range": [
+        0,
+        1
+      ],
+      "higher_is_better": true
+    },
+    {
+      "id": "last_hour",
+      "description": "Last simulated hour written to comp/",
+      "type": "float",
+      "range": [
+        0,
+        200
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "peak_in_network",
+      "description": "Peak vehicles in network (sim.log)",
+      "type": "float",
+      "range": [
+        0,
+        1000000.0
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "veh_hours_in_network",
+      "description": "Sum of hourly vehicles-in-network counts",
+      "type": "float",
+      "range": [
+        0,
+        100000000.0
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "closed_link_veh",
+      "description": "Max throughput on any closed link; must be 0",
+      "type": "float",
+      "range": [
+        0,
+        1000000.0
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "nopath_msgs",
+      "description": "Count of 'No paths to any' messages in sim.log",
+      "type": "float",
+      "range": [
+        0,
+        1000000.0
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "runtime_s",
+      "description": "Engine wall-clock seconds",
+      "type": "float",
+      "range": [
+        0,
+        1000000.0
+      ],
+      "higher_is_better": false
+    }
+  ],
+  "objective": {
+    "critical_metric": "clearance_h",
+    "critical_direction": "above",
+    "critical_threshold_quantile": 0.5,
+    "critical_threshold": null,
+    "surprise_definition": "Clearance well above baseline (24.25 h for ES-22) WITHOUT the HRBT or I-64 Williamsburg closures and without elevated demand: i.e. driven by combinations of secondary closures, background traffic or response-curve length.",
+    "element_potential": "sme",
+    "sme_expected_drivers": {
+      "HRBT_NB": 1.0,
+      "I64_WB_Williamsburg": 0.7,
+      "demand_scale": 0.5
+    },
+    "sme_context": "Single-closure batch on 20 scenarios (8 hr curve): mean added clearance AllCrossings +17.9 h, HRBT_NB +6.1, I64_WB_Williamsburg +4.4, US17_NB_Gloucester +3.6, US58_WB_Suffolk +3.6, MMMBT_NB +1.7, US460_WB +0.9, DowntownTunnel_WB +0.4. For ES-22 specifically: baseline 24.25 h; single closures gave 25-33 h, AllCrossings 42 h. Response-curve sweep: ES-22 clearance 23.75 h at 2-6 hr curves rising to 27.7 h at 24 hr; clearance is not monotone in curve length (about +/-1 h jitter), so treat differences under ~1 h as noise. Binding bottlenecks are I-64 (3-lane, ~1,710 veh/h/ln), the HR Beltway and 1-lane low-speed ramps; access points are not binding."
+  },
+  "sampling": {
+    "initial_n": 64,
+    "sweep_budget": 160,
+    "min_box_support": 10,
+    "alpha": 0.1,
+    "followup_fraction": 0.3,
+    "lambda_schedule": [
+      [
+        1.0,
+        0.0
+      ],
+      [
+        0.5,
+        1.0
+      ],
+      [
+        0.25,
+        1.5
+      ]
+    ]
+  },
+  "_comment": "Template: copy to harness_config.local.json (git-ignored) and set the /path/to/ entries. For a Morris screen use a copy with closure_threshold 0.5 (see launch.sh)."
+}
