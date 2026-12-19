@@ -6,10 +6,25 @@ injects weights into the network JSON CPT structure, and returns the
 path to a modified network file ready for headless_sampler.js.
 """
 
-import copy
 import json
 import math
 import tempfile
+
+try:
+    import orjson  # much faster JSON (de)serialization for the multi-MB network files
+except ImportError:  # pragma: no cover - optional acceleration
+    orjson = None
+
+
+def _load_json(path):
+    with open(path, 'rb') as f:
+        data = f.read()
+    return orjson.loads(data) if orjson else json.loads(data)
+
+
+def _dump_json(obj, fp):
+    data = orjson.dumps(obj) if orjson else json.dumps(obj).encode()
+    fp.write(data)
 
 
 def discover_inputs(adapter_config: dict) -> list[dict]:
@@ -21,8 +36,7 @@ def discover_inputs(adapter_config: dict) -> list[dict]:
     perturb = adapter_config.get("perturbation", {})
     bounded = bool(perturb.get("enabled", perturb.get("mode") == "log_odds_shift"))
     span = float(perturb.get("max_abs_logit", 1.0))
-    with open(adapter_config["network_template"]) as f:
-        net = json.load(f)
+    net = _load_json(adapter_config["network_template"])
     return [
         {
             "id": str(node["id"]),
@@ -44,14 +58,13 @@ def process(scenario: dict, adapter_config: dict) -> str:
 
     Returns path to a temporary network JSON file (caller must delete it).
     """
-    with open(adapter_config["network_template"]) as f:
-        net = json.load(f)
+    # fresh object per call; mutate in place (no deepcopy needed)
+    net = _load_json(adapter_config["network_template"])
 
     leak = float(adapter_config.get("leak", 0.0))
-    net_copy = copy.deepcopy(net)
     perturb = adapter_config.get("perturbation", {})
     bounded = bool(perturb.get("enabled", perturb.get("mode") == "log_odds_shift"))
-    for node in net_copy["nodes"]:
+    for node in net["nodes"]:
         node_id = str(node["id"])
         if node_id in scenario:
             if bounded:
@@ -60,9 +73,9 @@ def process(scenario: dict, adapter_config: dict) -> str:
                 _set_cpt_weight(node["tbl"], node["id"], float(scenario[node_id]), leak)
 
     tmp = tempfile.NamedTemporaryFile(
-        mode="w", suffix=".json", delete=False, prefix="harness_input_"
+        mode="wb", suffix=".json", delete=False, prefix="harness_input_"
     )
-    json.dump(net_copy, tmp)
+    _dump_json(net, tmp)
     tmp.close()
     return tmp.name
 
@@ -137,8 +150,7 @@ def describe_model(adapter_config: dict) -> dict:
     Derived from the network itself, so the AI doesn't depend on the SME
     having typed node IDs into the free-text context.
     """
-    with open(adapter_config["network_template"]) as f:
-        net = json.load(f)
+    net = _load_json(adapter_config["network_template"])
     parents = {str(n["id"]): [] for n in net["nodes"]}
     has_child = set()
     for e in net["edges"]:

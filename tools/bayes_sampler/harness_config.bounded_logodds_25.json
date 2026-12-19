@@ -49,7 +49,8 @@
     "surprise_definition": "Critical attacker success: overall resilience <= 25%, i.e. attacker succeeds in >=75% of Monte Carlo runs.",
     "element_potential": "paths_to_exit",
     "sme_context": "Large degradation of segments closer to end nodes is more likely to cause critical scenarios. This run uses bounded perturbations of the original conditional probabilities rather than independent uniform node probabilities.",
-    "critical_threshold": 25.0
+    "critical_threshold": 25.0,
+    "noise_metric": "resilience_noise_var"
   },
   "sampling": {
     "initial_n": 200,

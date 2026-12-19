@@ -38,6 +38,7 @@
     "critical_threshold_quantile": 0.5,
     "surprise_definition": "Critical attacker success (low resilience) achieved when most nodes have LOW compromise probability — the attacker succeeds via structurally unimportant paths without needing to target the primary high-impact bottleneck nodes",
     "element_potential": "paths_to_exit",
+    "noise_metric": "resilience_noise_var",
     "sme_context": "net_28 has baseline resilience ~26% and two primary exit nodes that dominate the resilience_delta potential. The richest surprising scenarios involve lateral movement through mid-graph nodes that are on few direct exit paths. The likelihood potential produced CI=0.903 on this network in prior analysis — paths_to_exit is the default but likelihood is a strong alternative."
   },
   "sampling": {
