@@ -619,7 +619,11 @@ def screen(config, db, trajectories, levels, bootstrap, seed, analyze_only, work
               help="Parallel scenario workers (default: min(16, cpu_count)). 1 = sequential.")
 @click.option("--timeout", default=120, show_default=True,
               help="Per-scenario wall-clock limit in seconds.")
-def sobol(config, db, n_base, bootstrap, seed, analyze_only, workers, timeout):
+@click.option("--noise-metric", default=None,
+              help="Outputs metric holding per-scenario inner-Monte-Carlo noise variance. "
+                   "Defaults to objective.noise_metric from the config, if set. "
+                   "Enables Jansen de-biasing of ST and the Var(Y) used in the indices.")
+def sobol(config, db, n_base, bootstrap, seed, analyze_only, workers, timeout, noise_metric):
     """Run a Saltelli/Sobol' ensemble and report variance-based sensitivity indices.
 
     Sobol' indices are distribution-dependent: they describe the input ensemble
@@ -631,6 +635,7 @@ def sobol(config, db, n_base, bootstrap, seed, analyze_only, workers, timeout):
     cfg = _load_config(config)
     store.init_db(db)
     metric = cfg["objective"]["critical_metric"]
+    noise_metric = noise_metric or (cfg.get("objective") or {}).get("noise_metric")
 
     if analyze_only:
         sweep_id = store.latest_sweep_of_type(db, "sobol")
@@ -664,10 +669,17 @@ def sobol(config, db, n_base, bootstrap, seed, analyze_only, workers, timeout):
                           "Fix the failures, then re-run with --analyze-only.[/yellow]")
             sys.exit(1)
 
-    report = sobol_mod.analyze_sweep(db, sweep_id, metric, bootstrap=bootstrap, seed=12345)
+    report = sobol_mod.analyze_sweep(db, sweep_id, metric, bootstrap=bootstrap, seed=12345,
+                                     noise_metric=noise_metric)
     if "error" in report:
         console.print(f"[red]{report['error']}[/red]")
         sys.exit(1)
+    if report.get("noise_corrected"):
+        console.print(f"[dim]Noise-corrected indices (mean inner MC variance "
+                      f"{report['noise_var_mean']:.4g}); ST inner-MC bias removed.[/dim]")
+    else:
+        console.print("[yellow]Noise metric not available — ST estimates will be biased up; "
+                      "treat ST CIs as optimistic.[/yellow]")
     _print_sobol(report)
     store.save_finding(db, sweep_id, report)
     console.print("\n[dim]Finding saved. Note: Sobol' indices describe THIS ensemble "
@@ -808,8 +820,10 @@ def resume(config, db, sweep_id, include_failed, dry_run, no_analyze, bootstrap,
         _print_morris(report)
         store.save_finding(db, sweep_id, report)
     elif sweep["sweep_type"] == "sobol":
+        noise_metric = (cfg.get("objective") or {}).get("noise_metric")
         report = sobol_mod.analyze_sweep(db, sweep_id, notes.get("metric", metric),
-                                         bootstrap=bootstrap, seed=12345)
+                                         bootstrap=bootstrap, seed=12345,
+                                         noise_metric=noise_metric)
         if "error" in report:
             console.print(f"[red]{report['error']}[/red]"); sys.exit(1)
         _print_sobol(report)
