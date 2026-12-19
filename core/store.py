@@ -150,6 +150,31 @@ def get_sweep(db_path: str, sweep_id: int) -> dict | None:
     return dict(row) if row else None
 
 
+def update_sweep_notes(db_path: str, sweep_id: int, notes: str) -> None:
+    conn = _connect(db_path)
+    conn.execute("UPDATE sweeps SET notes=? WHERE sweep_id=?", (notes, sweep_id))
+    conn.commit()
+    conn.close()
+
+
+def finding_for_sweep(db_path: str, sweep_id: int) -> dict | None:
+    """Latest saved analysis report for a sweep, or None."""
+    conn = _connect(db_path)
+    row = conn.execute("SELECT report_json FROM findings WHERE sweep_id=? "
+                       "ORDER BY finding_id DESC LIMIT 1", (sweep_id,)).fetchone()
+    conn.close()
+    return json.loads(row[0]) if row else None
+
+
+def ai_outputs_for_sweep(db_path: str, sweep_id: int) -> dict:
+    """Latest AI output of each kind for a sweep: {kind: content}."""
+    conn = _connect(db_path)
+    rows = conn.execute("SELECT kind, content FROM ai_outputs WHERE sweep_id=? "
+                        "ORDER BY ai_output_id", (sweep_id,)).fetchall()
+    conn.close()
+    return {r["kind"]: r["content"] for r in rows}
+
+
 def latest_unfinished_sweep(db_path: str) -> int | None:
     """Most recent sweep that is still 'running' or has non-complete scenarios."""
     conn = _connect(db_path)

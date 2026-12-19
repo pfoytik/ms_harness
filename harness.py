@@ -232,20 +232,31 @@ def _print_morris(report: dict) -> None:
                   "confirm with 'sobol'.[/dim]")
     console.print(f"[bold]Suggested keep set ({len(report['keep'])}):[/bold] {', '.join(report['keep'])}")
 
-def _ai_interpret(report: dict, config: dict, db: str, final: bool) -> dict | None:
+def _ai_interpret(report: dict, config: dict, db: str, final: bool,
+                  reuse_saved: bool = False) -> dict | None:
     """Call Claude for findings interpretation (+ next-sweep proposal unless final).
-    Both outputs are stored in the DB. Returns the proposal or None."""
+    Both outputs are stored in the DB. Returns the proposal or None.
+    reuse_saved: (resume) use an interpretation/proposal already stored for
+    this sweep instead of asking again."""
     if not ai_available():
         console.print("[dim]  (ANTHROPIC_API_KEY not set and HARNESS_AI_MODE != manual — skipping AI interpretation)[/dim]")
         return None
+    saved = store.ai_outputs_for_sweep(db, report["sweep_id"]) if reuse_saved else {}
     try:
-        console.print("[dim]  Asking AI for interpretation...[/dim]")
-        interpretation = interpret_findings(report, config)
-        store.save_ai_output(db, report["sweep_id"], "interpretation", interpretation)
+        if "interpretation" in saved:
+            interpretation = saved["interpretation"]
+            console.print("[dim]  Using the saved AI interpretation.[/dim]")
+        else:
+            console.print("[dim]  Asking AI for interpretation...[/dim]")
+            interpretation = interpret_findings(report, config)
+            store.save_ai_output(db, report["sweep_id"], "interpretation", interpretation)
         console.print(Panel(interpretation, title="[bold cyan]AI Interpretation[/bold cyan]",
                              border_style="cyan", box=rbox.ROUNDED))
         if final:
             return None
+        if "proposal" in saved:
+            console.print("[dim]  Using the saved AI proposal.[/dim]")
+            return json.loads(saved["proposal"])
         proposal = propose_next_sweep(report, config, interpretation)
         store.save_ai_output(db, report["sweep_id"], "proposal", json.dumps(proposal))
         if proposal.get("rationale"):
@@ -263,18 +274,83 @@ def cli():
     pass
 
 
+def _box_to_json(box: dict) -> dict:
+    return {pid: [lo, hi] for pid, (lo, hi) in box.items()}
+
+
+def _box_from_json(box: dict | None) -> dict:
+    return {pid: (v[0], v[1]) for pid, v in (box or {}).items()}
+
+
+def _campaign_notes(sweep: dict) -> dict | None:
+    try:
+        notes = json.loads(sweep.get("notes") or "")
+    except (TypeError, json.JSONDecodeError):
+        return None
+    return notes.get("campaign") if isinstance(notes, dict) else None
+
+
+def _finish_campaign_sweep(cfg: dict, db: str, sweep_id: int, sweep_num: int, sweeps: int,
+                           l1: float, l2: float, no_ai: bool, prev_box: dict,
+                           resuming: bool = False) -> dict:
+    """Analyze a completed campaign sweep, get the AI interpretation/proposal,
+    and decide the box for the next targeted sweep. The decision is stored in
+    the sweep's notes (campaign.next_box) so 'run --resume' can continue after
+    a crash at any point. Returns the next box."""
+    notes = json.loads(store.get_sweep(db, sweep_id)["notes"])
+    camp = notes["campaign"]
+    if "next_box" in camp:          # already decided before the interruption
+        return _box_from_json(camp["next_box"])
+
+    report = store.finding_for_sweep(db, sweep_id) if resuming else None
+    if report is None:
+        console.print("\n[cyan]Analyzing...[/cyan]")
+        report = analyzer.analyze(sweep_id, db, cfg,
+                                  use_all_data=(sweep_num > 1),
+                                  lambda1=l1, lambda2=l2)
+        if "error" in report:
+            console.print(f"[red]Analysis error:[/red] {report['error']}")
+            report = None
+        else:
+            store.save_finding(db, sweep_id, report)
+    else:
+        console.print(f"[dim]Using the saved analysis of sweep {sweep_id}.[/dim]")
+
+    box = prev_box
+    if report is not None:
+        _print_findings(report)
+        proposal = None
+        if not no_ai:
+            proposal = _ai_interpret(report, cfg, db, final=(sweep_num == sweeps),
+                                     reuse_saved=resuming)
+        if report["box"]:
+            if proposal and "focus_parameters" in proposal:
+                box = {pid: (v.get("lower"), v.get("upper"))
+                       for pid, v in proposal["focus_parameters"].items()}
+            else:
+                box = {item["parameter"]: (item["lower"], item["upper"])
+                       for item in report["box"]}
+
+    camp["next_box"] = _box_to_json(box)
+    store.update_sweep_notes(db, sweep_id, json.dumps(notes))
+    return box
+
+
 @cli.command()
 @click.option("--config", required=True, help="Path to harness_config.json")
 @click.option("--db",     required=True, help="SQLite samples DB; a bare filename is stored in db/ (created if absent)")
 @click.option("--sweeps", default=3,     show_default=True,
-              help="Maximum number of sweeps to run")
+              help="Maximum number of sweeps to run (with --resume: total, including those already run)")
 @click.option("--no-ai",  is_flag=True,  help="Skip AI interpretation (run analysis only)")
 @click.option("--yes",    is_flag=True,  help="Skip all confirmation prompts (fully autonomous)")
+@click.option("--resume", "resume_campaign", is_flag=True,
+              help="Continue the campaign in this DB where it stopped: finish the last sweep's "
+                   "scenarios, analysis and AI step, then run the remaining sweeps.")
 @click.option("--workers", default=None, type=int,
               help="Parallel scenario workers (default: min(16, cpu_count)). 1 = sequential.")
 @click.option("--timeout", default=120, show_default=True,
               help="Per-scenario wall-clock limit in seconds.")
-def run(config, db, sweeps, no_ai, yes, workers, timeout):
+def run(config, db, sweeps, no_ai, yes, resume_campaign, workers, timeout):
     """Run a sweep campaign: LHS → analyze → targeted follow-up loop."""
     db = _resolve_db(db)
     console.print(BANNER)
@@ -302,7 +378,47 @@ def run(config, db, sweeps, no_ai, yes, workers, timeout):
     if base_seed is not None:
         base_seed = int(base_seed)
 
-    for sweep_num in range(1, sweeps + 1):
+    first_sweep = 1
+    if resume_campaign:
+        camp_sweeps = [(sw, _campaign_notes(sw)) for sw in store.list_sweeps(db)]
+        camp_sweeps = [(sw, c) for sw, c in camp_sweeps if c]
+        if not camp_sweeps:
+            console.print("[red]No resumable campaign in this DB[/red] (campaign sweeps record "
+                          "their state in sweep notes; older DBs don't have it).")
+            sys.exit(1)
+        last, camp = camp_sweeps[-1]
+        k = int(camp["sweep_num"])
+        sweep_id = last["sweep_id"]
+        l1, l2 = camp["lambda"]
+        rows = store.sweep_scenarios(db, sweep_id)
+        todo = [r for r in rows if r["status"] != "complete"]
+        console.print(Panel(
+            f"[bold]Resuming campaign at sweep {k}[/bold] (sweep_id {sweep_id}, {last['sweep_type']})\n"
+            f"{len(rows) - len(todo)}/{len(rows)} scenarios complete, {len(todo)} to run; "
+            f"next-sweep box {'decided' if 'next_box' in camp else 'not decided yet'}",
+            style="blue"))
+        if any(r["plan"] is None for r in todo):
+            console.print("[red]Some unfinished scenarios have no stored inputs; can't resume.[/red]")
+            sys.exit(1)
+        if todo:
+            try:
+                runner.run_batch(cfg, [r["plan"] for r in todo], sweep_id, db,
+                                 workers=_resolve_workers(workers), timeout=timeout,
+                                 scenario_ids=[r["scenario_id"] for r in todo])
+            except runner.DBBusyError as e:
+                console.print(f"[red]Not resuming:[/red] {e}")
+                sys.exit(1)
+        n_ok = store.count_complete(db, sweep_id)
+        store.complete_sweep(db, sweep_id, n_ok)
+        console.print(f"\n[green]✓ {n_ok}/{len(rows)} scenarios complete[/green]")
+        box_constraints = _finish_campaign_sweep(
+            cfg, db, sweep_id, k, sweeps, l1, l2, no_ai,
+            _box_from_json(camp.get("box")), resuming=True)
+        first_sweep = k + 1
+        if first_sweep > sweeps:
+            console.print(f"[dim]Campaign already has {k} sweep(s); pass a larger --sweeps to extend it.[/dim]")
+
+    for sweep_num in range(first_sweep, sweeps + 1):
         l1, l2 = _lambda_for_sweep(cfg, sweep_num)
         seed = None if base_seed is None else base_seed + sweep_num * 1000
         # Design sweep
@@ -336,42 +452,22 @@ def run(config, db, sweeps, no_ai, yes, workers, timeout):
             console.print("[yellow]Sweep skipped.[/yellow]")
             continue
 
-        # Execute
-        sweep_id = store.create_sweep(db, sweep_type, n,
-                                       notes=f"Sweep {sweep_num}")
-        n_ok = runner.run_batch(cfg, scenarios, sweep_id, db, workers=_resolve_workers(workers), timeout=timeout)
+        # Execute. The campaign state goes in the sweep notes so the campaign
+        # can be resumed ('run --resume') after an interruption.
+        sweep_id = store.create_sweep(db, sweep_type, n, notes=json.dumps({"campaign": {
+            "sweep_num": sweep_num, "sweeps": sweeps, "lambda": [l1, l2], "seed": seed,
+            "box": _box_to_json(box_constraints)}}))
+        try:
+            n_ok = runner.run_batch(cfg, scenarios, sweep_id, db, workers=_resolve_workers(workers), timeout=timeout)
+        except runner.DBBusyError as e:
+            console.print(f"[red]{e}[/red]")
+            sys.exit(1)
         store.complete_sweep(db, sweep_id, n_ok)
         console.print(f"\n[green]✓ {n_ok}/{n} scenarios complete[/green]")
 
-        # Analyze
-        console.print("\n[cyan]Analyzing...[/cyan]")
-        report = analyzer.analyze(sweep_id, db, cfg,
-                                   use_all_data=(sweep_num > 1),
-                                   lambda1=l1, lambda2=l2)
-        if "error" in report:
-            console.print(f"[red]Analysis error:[/red] {report['error']}")
-            continue
-
-        store.save_finding(db, sweep_id, report)
-        _print_findings(report)
-
-        # AI interpretation
-        proposal = None
-        if not no_ai:
-            proposal = _ai_interpret(report, cfg, db, final=(sweep_num == sweeps))
-
-        # Update box for next targeted sweep
-        if report["box"]:
-            if proposal and "focus_parameters" in proposal:
-                box_constraints = {
-                    pid: (v.get("lower"), v.get("upper"))
-                    for pid, v in proposal["focus_parameters"].items()
-                }
-            else:
-                box_constraints = {
-                    item["parameter"]: (item["lower"], item["upper"])
-                    for item in report["box"]
-                }
+        # Analyze, AI interpretation, next box
+        box_constraints = _finish_campaign_sweep(cfg, db, sweep_id, sweep_num, sweeps,
+                                                 l1, l2, no_ai, box_constraints)
 
         if sweep_num < sweeps:
             console.print()
@@ -719,9 +815,9 @@ def resume(config, db, sweep_id, include_failed, dry_run, no_analyze, bootstrap,
         _print_sobol(report)
         store.save_finding(db, sweep_id, report)
     else:
-        console.print(f"[dim]Sweep {sweep_id} ({sweep['sweep_type']}) is complete. "
-                      "Campaign-level resume (continuing a 'run' at its next sweep) is not "
-                      "supported yet.[/dim]")
+        console.print(f"[dim]Sweep {sweep_id} ({sweep['sweep_type']}) is complete. To continue a "
+                      "'run' campaign (analysis, AI step and remaining sweeps) use "
+                      "'run --resume'.[/dim]")
 
 
 @cli.command()

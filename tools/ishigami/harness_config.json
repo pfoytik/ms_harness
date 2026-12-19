@@ -4,7 +4,7 @@
            "description": "y = sin(x1) + 7 sin(x2)^2 + 0.1 x3^4 sin(x1); analytic Sobol' S1 = 0.314, 0.442, 0; ST = 0.558, 0.442, 0.244.",
            "adapter": "ishigami", "adapter_config": {"a": 7.0, "b": 0.1, "n_dummy": 2}},
   "inputs": {"discovery": "dynamic"},
-  "outputs": [{"id": "y", "type": "float", "range": [-11, 18], "higher_is_better": false}],
+  "outputs": [{"id": "y", "description": "Ishigami function value", "type": "float", "range": [-11, 18], "higher_is_better": false}],
   "objective": {"critical_metric": "y", "critical_direction": "above", "critical_threshold_quantile": 0.5,
                 "critical_threshold": null, "element_potential": "sme", "sme_expected_drivers": ["x1"],
                 "sme_context": "test"},
