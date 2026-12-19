@@ -69,6 +69,46 @@ That's about **5% of the 5,888** closure × curve combinations, and an even smal
 share once demand and background, which are continuous, are counted. The screen alone
 covers about 0.7% of the 16,384-run grid.
 
+### How the campaign sweeps work
+
+The Morris screen involves no AI. It only ranks inputs before the campaign. The
+campaign (`harness.py run`, `--sweeps 3`, manual-AI mode) narrows the input ranges
+twice:
+
+| Sweep | Runs | How inputs are drawn | Z objective (`lambda_schedule`) |
+|---|---|---|---|
+| 1 | 64 (`initial_n`) | Latin hypercube over all 11 inputs at full range | λ = (1.0, 0.0): severity only, which finds the whole critical region |
+| 2 | 48 | Targeted inside the box proposed after sweep 1 | λ = (0.5, 1.0): severity and surprise balanced |
+| 3 | 48 | Targeted inside the box proposed after sweep 2 | λ = (0.25, 1.5): surprise emphasized inside the critical region |
+
+Follow-up sizes come from `followup_budget()`: `int(sweep_budget × followup_fraction)`
+= int(160 × 0.3) = 48.
+
+After each sweep:
+
+1. **Analyze.** PRIM fits a box: bounds on a few inputs that contain the critical
+   scenarios. From sweep 2 on, the fit uses all campaign data so far
+   (`use_all_data`), not only the latest sweep.
+2. **Ask the AI.** Two manual-AI requests go out: an interpretation of the
+   findings, then a proposal for the next sweep, given as `focus_parameters` with
+   lower/upper bounds. The proposal can tighten, loosen or drop PRIM's bounds, and
+   it replaces PRIM's box when present. After the final sweep only the
+   interpretation is requested. That's **5 requests per 3-sweep campaign**, and the
+   campaign blocks on each one.
+3. **Draw the next sweep.** Boxed inputs are drawn uniformly within the proposed
+   bounds. Inputs not in the box still span their **full range**, so they keep being
+   explored.
+
+The box decision is saved in the sweep notes (`campaign.next_box`), so
+`run --resume` continues from that point without asking again.
+
+**The sweep count is fixed. Reaching it doesn't mean the campaign has converged.**
+The harness doesn't check whether the box has stabilized. That's judged after
+sweep 3 (see "How to tell the campaign has converged" below). If it hasn't,
+extend with more 48-run targeted sweeps. The Morris ranking feeds into the
+proposals: if only 3–4 inputs matter, the boxes concentrate on those, which is
+what makes 48-run sweeps dense enough to locate the boundaries.
+
 ## Why sampling can converge with so few runs
 
 1. **The question is coarse.** Discovery doesn't need clearance time for every
