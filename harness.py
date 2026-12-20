@@ -1289,8 +1289,11 @@ def new(output):
               help="Fit on the first LHS sweep only (unbiased; default uses all sweeps, where targeted follow-ups oversample criticals)")
 @click.option("--figure", default=None, type=click.Path(dir_okay=False, writable=True),
               help="Write a PNG figure of the fitted boundary to this path (needs matplotlib)")
+@click.option("--model", type=click.Choice(["hist_gb", "rf"]),
+              default="hist_gb", show_default=True,
+              help="Classifier for the boundary: gradient boosting (default) or forests")
 @click.option("--no-save", is_flag=True, help="Do not persist the fit to the boundary_models table")
-def boundary(config, db, lhs_only, figure, no_save):
+def boundary(config, db, lhs_only, figure, no_save, model):
     """Fit and report the critical/non-critical decision boundary.
 
     Fits class-weighted random forests (importance + honest stratified-CV
@@ -1306,7 +1309,7 @@ def boundary(config, db, lhs_only, figure, no_save):
         sys.exit(1)
     store.init_db(db)
     try:
-        result = boundary_mod.analyze_boundary(db, cfg, lhs_only=lhs_only, save=not no_save)
+        result = boundary_mod.analyze_boundary(db, cfg, lhs_only=lhs_only, save=not no_save, model=model)
     except boundary_mod.BoundaryError as e:
         console.print(f"[yellow]boundary:[/yellow] {e}")
         sys.exit(1)
@@ -1315,7 +1318,7 @@ def boundary(config, db, lhs_only, figure, no_save):
         console.print(f"\n[dim]stored in boundary_models (row {result.get('boundary_id')})[/dim]")
     if figure:
         try:
-            boundary_mod.render_figure(db, cfg, figure, lhs_only=lhs_only)
+            boundary_mod.render_figure(db, cfg, figure, lhs_only=lhs_only, model=model)
             console.print(f"[green]figure[/green] → {figure}")
         except boundary_mod.BoundaryError as e:
             console.print(f"[yellow]figure skipped:[/yellow] {e}")

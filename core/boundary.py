@@ -7,11 +7,13 @@ Sobol and the findings ledger.
 
 Two complementary views are produced:
 
-1. A random-forest classifier (class-weighted, stratified CV) answering
-   "which inputs carry the boundary?" — importances, plus honest cross-validated
-   metrics (ROC AUC, PR AUC, balanced accuracy, Brier) with a majority-class
-   baseline for calibration. Targeted sweeps oversample criticals, so for an
-   unbiased view pass lhs_only=True.
+1. A gradient-boosting classifier (HistGradientBoosting; class-weighted,
+   stratified CV) answering "which inputs carry the boundary?" — permutation
+   importances, plus honest cross-validated metrics (ROC AUC, PR AUC, balanced
+   accuracy, Brier) with a majority-class baseline for calibration. RandomForest
+   RandomForest remains available via model="rf".
+   Targeted sweeps oversample criticals, so for an unbiased view pass
+   lhs_only=True.
 
 2. A logistic model with pairwise interaction terms on the dominant inputs,
    answering "what is the shape of the boundary?" — signed, standardized
@@ -72,7 +74,7 @@ def _pivot(in_rows, out_rows, metric):
     return params, X, y_raw
 
 
-def _fit(X, y_bin, params, seed, cv_folds):
+def _fit(X, y_bin, params, seed, cv_folds, model_name="hist_gb"):
     try:
         from sklearn.ensemble import RandomForestClassifier
         from sklearn.linear_model import LogisticRegression
@@ -85,14 +87,26 @@ def _fit(X, y_bin, params, seed, cv_folds):
             "boundary analysis requires scikit-learn (pip install scikit-learn)"
         ) from e
 
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.inspection import permutation_importance
+
+    def make_model(kind):
+        if kind == "rf":
+            return RandomForestClassifier(n_estimators=500, class_weight="balanced",
+                                          random_state=seed, n_jobs=-1)
+        if kind == "hist_gb":
+            return HistGradientBoostingClassifier(
+                max_iter=300, learning_rate=0.08, early_stopping=True,
+                validation_fraction=0.15, class_weight="balanced", random_state=seed)
+        raise BoundaryError(f"unknown model {kind!r} (choose from hist_gb, rf)")
+
+    model = make_model(model_name)
     n, n_pos = X.shape[0], int(y_bin.sum())
     k = max(2, min(cv_folds, n_pos, n - n_pos))
     skf = StratifiedKFold(n_splits=k, shuffle=True, random_state=seed)
 
-    rf = RandomForestClassifier(n_estimators=500, class_weight="balanced",
-                                random_state=seed, n_jobs=-1)
-    oof = cross_val_predict(rf, X, y_bin, cv=skf, method="predict_proba")[:, 1]
-    rf.fit(X, y_bin)
+    oof = cross_val_predict(model, X, y_bin, cv=skf, method="predict_proba")[:, 1]
+    model.fit(X, y_bin)
 
     maj = max(n_pos, n - n_pos) / n
     rf_metrics = {
@@ -107,11 +121,14 @@ def _fit(X, y_bin, params, seed, cv_folds):
         "mean_p_noncritical": float(oof[y_bin == 0].mean()),
     }
 
-    importances = dict(sorted(zip(params, rf.feature_importances_),
+    perm = permutation_importance(model, X, y_bin, n_repeats=20,
+                                  random_state=seed, scoring="roc_auc")
+    importances = dict(sorted(zip(params, perm.importances_mean),
                               key=lambda kv: kv[1], reverse=True))
 
     # --- Logistic boundary on the dominant inputs, mains + pairwise products ---
-    imp = rf.feature_importances_
+    imp = np.array([importances[p] for p in params])
+    imp = np.clip(imp, 0.0, None)
     order = np.argsort(-imp)
     cum = np.cumsum(imp[order])
     n_active = int(np.searchsorted(cum, 0.85) + 1)
@@ -150,10 +167,10 @@ def _fit(X, y_bin, params, seed, cv_folds):
     intercept = float(lr.intercept_[0])
 
     return {
-        "rf_metrics": rf_metrics,
+        "model_metrics": rf_metrics,
         "lr_metrics": lr_metrics,
         "importances": importances,
-        "rf": rf, "lr": lr,
+        "estimator": model, "lr": lr,
         "active_inputs": active,
         "lr_coefficients": dict(sorted(coefs.items(), key=lambda kv: abs(kv[1]), reverse=True)),
         "lr_intercept": intercept,
@@ -162,7 +179,8 @@ def _fit(X, y_bin, params, seed, cv_folds):
 
 
 def analyze_boundary(db_path, config, *, lhs_only=False, min_samples=30,
-                     min_positives=5, cv_folds=5, seed=12345, save=True):
+                     min_positives=5, cv_folds=5, seed=12345, save=True,
+                     model="hist_gb"):
     """Fit and report the criticality boundary. Raises BoundaryError on bad input."""
     obj = config["objective"]
     metric, direction = obj["critical_metric"], obj["critical_direction"]
@@ -182,7 +200,7 @@ def analyze_boundary(db_path, config, *, lhs_only=False, min_samples=30,
             f"only {n_pos} critical scenarios at tau={tau:.4g} ({tau_source}); "
             f"need >= {min_positives} to fit a boundary")
 
-    fit = _fit(X, y_bin, params, seed, cv_folds)
+    fit = _fit(X, y_bin, params, seed, cv_folds, model)
 
     result = {
         "scope": scope, "metric": metric, "direction": direction,
@@ -190,7 +208,8 @@ def analyze_boundary(db_path, config, *, lhs_only=False, min_samples=30,
         "n_samples": int(len(y)), "n_critical": n_pos,
         "base_rate": float(n_pos / len(y)),
         "params": params,
-        "rf_metrics": fit["rf_metrics"], "lr_metrics": fit["lr_metrics"],
+        "model": model,
+        "model_metrics": fit["model_metrics"], "lr_metrics": fit["lr_metrics"],
         "importances": fit["importances"],
         "lr_coefficients": fit["lr_coefficients"],
         "lr_intercept": fit["lr_intercept"],
@@ -207,14 +226,14 @@ def analyze_boundary(db_path, config, *, lhs_only=False, min_samples=30,
 def boundary_for_humans(result):
     """Compact ordered summary for CLI printing."""
     lines = []
-    rf, lr = result["rf_metrics"], result["lr_metrics"]
+    rf, lr = result["model_metrics"], result["lr_metrics"]
     lines.append(f"Boundary fit on {result['n_samples']} scenarios "
                  f"({result['n_critical']} critical, base rate {result['base_rate']:.1%}, "
                  f"tau={result['tau']:.4g} via {result['tau_source']})")
-    lines.append(f"  scope: {result['scope']}"
+    lines.append(f"  scope: {result['scope']}  |  model: {result.get('model', 'hist_gb')}"
                  + ("" if result["lhs_only"] else
                     "  [includes targeted sweeps; pass --lhs-only for the unbiased view]"))
-    lines.append(f"  random forest (CV k={rf['cv_folds']}): AUC {rf['roc_auc']:.3f} | "
+    lines.append(f"  classifier (CV k={rf['cv_folds']}): AUC {rf['roc_auc']:.3f} | "
                  f"PR-AUC {rf['pr_auc']:.3f} | bal-acc {rf['balanced_accuracy']:.3f} | "
                  f"Brier {rf['brier']:.3f} | majority baseline {rf['majority_baseline']:.3f}")
     lines.append(f"  uncertainty band [0.35,0.65]: {rf['oob_band_share']:.1%} of scenarios "
@@ -226,13 +245,13 @@ def boundary_for_humans(result):
         lines.append(f"    {coef:+.3f}  {name}")
     lines.append(f"  intercept {result['lr_intercept']:+.3f}")
     top = list(result["importances"].items())[:8]
-    lines.append("  top inputs (RF importance): "
+    lines.append("  top inputs (permutation importance): "
                  + ", ".join(f"{k} {v:.3f}" for k, v in top))
     return "\n".join(lines)
 
 
 
-def render_figure(db_path, config, path, *, lhs_only=False, seed=12345):
+def render_figure(db_path, config, path, *, lhs_only=False, seed=12345, model="hist_gb"):
     """Scatter+ contour figure of the fitted boundary for the top input pairs.
 
     Requires matplotlib. Writes a PNG to `path`.
@@ -250,7 +269,7 @@ def render_figure(db_path, config, path, *, lhs_only=False, seed=12345):
     y = (100.0 - y_raw) if direction == "below" else y_raw
     tau, _ = resolve_tau(config, db_path, y)
     yb = (y >= tau).astype(int)
-    fit = _fit(X, yb, params, seed, cv_folds=5)
+    fit = _fit(X, yb, params, seed, cv_folds=5, model_name=model)
 
     top = list(fit["importances"])[:3]
     pairs = [(top[i], top[j]) for i in range(len(top)) for j in range(i + 1, len(top))]
@@ -262,7 +281,7 @@ def render_figure(db_path, config, path, *, lhs_only=False, seed=12345):
         GA, GB = np.meshgrid(ga, gb)
         grid = np.repeat(X.mean(axis=0, keepdims=True), GA.size, axis=0)
         grid[:, ia], grid[:, ib] = GA.ravel(), GB.ravel()
-        P = fit["rf"].predict_proba(grid)[:, 1].reshape(GA.shape)
+        P = fit["estimator"].predict_proba(grid)[:, 1].reshape(GA.shape)
         ax.contourf(GA, GB, P, levels=[0, .25, .5, .75, 1.0], cmap="RdYlGn_r", alpha=0.65)
         ax.contour(GA, GB, P, levels=[0.5], colors="k", linewidths=1.6)
         ax.scatter(X[yb == 0, ia], X[yb == 0, ib], s=14, c="#1a9850", edgecolor="k",

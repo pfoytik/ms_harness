@@ -295,13 +295,15 @@ def save_boundary_model(db_path: str, record: dict) -> int:
         (_now(), record["scope"], record["metric"], record["direction"],
          record["tau"], record["tau_source"], record["n_samples"],
          record["n_critical"], record["base_rate"],
-         json.dumps({"rf": record["rf_metrics"], "lr": record["lr_metrics"]}),
+         json.dumps({"model": record.get("model"), "metrics": record["model_metrics"],
+                    "lr": record["lr_metrics"]}),
          json.dumps(record["importances"]),
          json.dumps({"coefficients": record["lr_coefficients"],
                      "intercept": record["lr_intercept"],
                      "active_inputs": record["active_inputs"]}),
          json.dumps(record["params"]),
-         json.dumps({"lhs_only": record.get("lhs_only"), "seed": record.get("seed")})),
+         json.dumps({"lhs_only": record.get("lhs_only"), "seed": record.get("seed"),
+                     "model": record.get("model")})),
     )
     bid = cur.lastrowid
     conn.commit()

@@ -126,7 +126,7 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 | `run`    | Run a sweep campaign: LHS → analyze → targeted follow-up loop |
 | `sobol`  | Saltelli/Sobol' ensemble → variance-based sensitivity indices with bootstrap CIs |
 | `screen` | Morris (elementary effects) screening — which inputs are worth Sobol/PRIM |
-| `boundary` | Fit the critical/non-critical decision boundary (RF importances + logistic boundary + uncertainty band); also runs automatically at the end of `run` |
+| `boundary` | Fit the critical/non-critical decision boundary (boosted-trees classifier + interpretable logistic boundary + uncertainty band); also runs automatically at the end of `run` |
 | `resume` | Re-run the pending/failed scenarios of an interrupted sweep, keeping their IDs |
 | `status` | Show DB summary and latest findings |
 | `chat`   | Open AI conversation about current results |
