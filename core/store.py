@@ -282,6 +282,47 @@ def save_finding(db_path: str, sweep_id: int, report: dict) -> int:
     return fid
 
 
+# ── Boundary models ───────────────────────────────────────────────────────────
+
+def save_boundary_model(db_path: str, record: dict) -> int:
+    conn = _connect(db_path)
+    cur = conn.execute(
+        """INSERT INTO boundary_models
+           (created_at, scope, metric, direction, tau, tau_source,
+            n_samples, n_critical, base_rate,
+            metrics_json, importances_json, terms_json, params_json, config_json)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (_now(), record["scope"], record["metric"], record["direction"],
+         record["tau"], record["tau_source"], record["n_samples"],
+         record["n_critical"], record["base_rate"],
+         json.dumps({"rf": record["rf_metrics"], "lr": record["lr_metrics"]}),
+         json.dumps(record["importances"]),
+         json.dumps({"coefficients": record["lr_coefficients"],
+                     "intercept": record["lr_intercept"],
+                     "active_inputs": record["active_inputs"]}),
+         json.dumps(record["params"]),
+         json.dumps({"lhs_only": record.get("lhs_only"), "seed": record.get("seed")})),
+    )
+    bid = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return bid
+
+
+def latest_boundary_model(db_path: str) -> dict | None:
+    conn = _connect(db_path)
+    row = conn.execute(
+        "SELECT * FROM boundary_models ORDER BY boundary_id DESC LIMIT 1"
+    ).fetchone()
+    conn.close()
+    if not row:
+        return None
+    d = dict(row)
+    for key in ("metrics_json", "importances_json", "terms_json", "params_json", "config_json"):
+        d[key[:-5]] = json.loads(d.pop(key))
+    return d
+
+
 def save_ai_output(db_path: str, sweep_id: int, kind: str, content: str) -> int:
     conn = _connect(db_path)
     cur = conn.execute(

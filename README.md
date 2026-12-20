@@ -126,11 +126,14 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 | `run`    | Run a sweep campaign: LHS → analyze → targeted follow-up loop |
 | `sobol`  | Saltelli/Sobol' ensemble → variance-based sensitivity indices with bootstrap CIs |
 | `screen` | Morris (elementary effects) screening — which inputs are worth Sobol/PRIM |
+| `boundary` | Fit the critical/non-critical decision boundary (RF importances + logistic boundary + uncertainty band); also runs automatically at the end of `run` |
 | `resume` | Re-run the pending/failed scenarios of an interrupted sweep, keeping their IDs |
 | `status` | Show DB summary and latest findings |
 | `chat`   | Open AI conversation about current results |
 | `new`    | Onboarding conversation to generate a new config (requires API key) |
 | `sme`    | Structured SME interview — brief → estimates → your answers → refined config + provenance sidecar (see [`docs/SME_INTERVIEW.md`](docs/SME_INTERVIEW.md)) |
+
+The `boundary` command also fits at the end of every `run` (opt out with `--no-boundary`) and stores each fit in the `boundary_models` table. See [`docs/BOUNDARY.md`](docs/BOUNDARY.md).
 
 ### `run` options
 
@@ -534,6 +537,8 @@ ms_harness/
 │   ├── sobol.py            Sobol' sensitivity analysis
 │   ├── morris.py           Morris (elementary effects) screening
 │   ├── conversation.py     Claude API via httpx, AI preamble, manual mode
+│   ├── criticality.py      Shared frozen-tau criticality definition (analyzer + boundary)
+│   ├── boundary.py         Decision-boundary discovery (RF + logistic, stored in boundary_models)
 │   └── sme_interview.py    Structured SME elicitation (harness.py sme)
 ├── docs/
 │   ├── related_work_and_gap.md
@@ -541,6 +546,7 @@ ms_harness/
 │   ├── MORRIS_SCREENING.md         Morris screening — method, integration, validation
 │   ├── TOOL_INTEGRATION.md         Guide to wiring up a new M&S tool (adapter contract, config, verification)
 │   ├── SME_INTERVIEW.md           Structured SME elicitation (`harness.py sme`)
+│   ├── BOUNDARY.md                Decision-boundary discovery: method, caveats, usage
 │   ├── case_study_sme_context_bayes_sampler.md   SME-context case study
 │   └── case_study_data/    Case-study config, scenario CSV, AI prompts, analysis script
 ├── db/

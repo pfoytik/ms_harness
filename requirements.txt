@@ -5,3 +5,4 @@ numpy>=1.23
 networkx>=2.8
 httpx>=0.24
 jsonschema>=4.0
+scikit-learn>=1.3

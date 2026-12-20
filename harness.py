@@ -34,6 +34,7 @@ from rich.text import Text
 sys.path.insert(0, str(Path(__file__).parent))
 
 from core import store, planner, runner, analyzer
+from core import boundary as boundary_mod
 from core import findings as findings_mod
 from core import sobol as sobol_mod
 from core import morris as morris_mod
@@ -336,6 +337,21 @@ def _finish_campaign_sweep(cfg: dict, db: str, sweep_id: int, sweep_num: int, sw
     return box
 
 
+
+def _emit_boundary(cfg, db):
+    """Best-effort boundary fit at the end of a campaign. Never breaks the run."""
+    try:
+        result = boundary_mod.analyze_boundary(db, cfg)
+    except boundary_mod.BoundaryError as e:
+        console.print(f"[yellow]Boundary analysis skipped:[/yellow] {e}")
+        return
+    except Exception as e:  # keep the campaign alive no matter what
+        console.print(f"[yellow]Boundary analysis failed (campaign unaffected):[/yellow] {e}")
+        return
+    console.print("\n[bold]Decision boundary[/bold]  [dim](critical vs non-critical)[/dim]")
+    console.print(boundary_mod.boundary_for_humans(result))
+
+
 @cli.command()
 @click.option("--config", required=True, help="Path to harness_config.json")
 @click.option("--db",     required=True, help="SQLite samples DB; a bare filename is stored in db/ (created if absent)")
@@ -350,7 +366,9 @@ def _finish_campaign_sweep(cfg: dict, db: str, sweep_id: int, sweep_num: int, sw
               help="Parallel scenario workers (default: min(16, cpu_count)). 1 = sequential.")
 @click.option("--timeout", default=120, show_default=True,
               help="Per-scenario wall-clock limit in seconds.")
-def run(config, db, sweeps, no_ai, yes, resume_campaign, workers, timeout):
+@click.option("--no-boundary", is_flag=True,
+              help="Skip the decision-boundary analysis that runs at the end of the campaign.")
+def run(config, db, sweeps, no_ai, yes, resume_campaign, workers, timeout, no_boundary):
     """Run a sweep campaign: LHS → analyze → targeted follow-up loop."""
     db = _resolve_db(db)
     console.print(BANNER)
@@ -473,6 +491,9 @@ def run(config, db, sweeps, no_ai, yes, resume_campaign, workers, timeout):
             console.print()
             if not yes and not Confirm.ask("Continue to next sweep?", default=True):
                 break
+
+    if not no_boundary:
+        _emit_boundary(cfg, db)
 
     console.print("\n[bold green]Campaign complete.[/bold green]  "
                   f"Results stored in [cyan]{db}[/cyan]")
@@ -1257,6 +1278,47 @@ def new(output):
                     json.dump(cfg, f, indent=2)
                 console.print(f"[green]✓ Saved to {output}[/green]")
             break
+
+
+
+
+@cli.command()
+@click.option("--config", required=True, help="Path to harness_config.json")
+@click.option("--db",     required=True, help="SQLite samples DB; a bare filename is looked up in db/")
+@click.option("--lhs-only", is_flag=True,
+              help="Fit on the first LHS sweep only (unbiased; default uses all sweeps, where targeted follow-ups oversample criticals)")
+@click.option("--figure", default=None, type=click.Path(dir_okay=False, writable=True),
+              help="Write a PNG figure of the fitted boundary to this path (needs matplotlib)")
+@click.option("--no-save", is_flag=True, help="Do not persist the fit to the boundary_models table")
+def boundary(config, db, lhs_only, figure, no_save):
+    """Fit and report the critical/non-critical decision boundary.
+
+    Fits class-weighted random forests (importance + honest stratified-CV
+    metrics) and a logistic boundary with pairwise interactions on the dominant
+    inputs, against the same frozen tau the rest of the harness uses. Stored in
+    the DB (boundary_models) unless --no-save.
+    """
+    db = _resolve_db(db)
+    console.print(BANNER)
+    cfg = _load_config(config)
+    if not os.path.exists(db):
+        console.print("[red]DB not found.[/red] Run 'harness.py run' first.")
+        sys.exit(1)
+    store.init_db(db)
+    try:
+        result = boundary_mod.analyze_boundary(db, cfg, lhs_only=lhs_only, save=not no_save)
+    except boundary_mod.BoundaryError as e:
+        console.print(f"[yellow]boundary:[/yellow] {e}")
+        sys.exit(1)
+    console.print(boundary_mod.boundary_for_humans(result))
+    if not no_save:
+        console.print(f"\n[dim]stored in boundary_models (row {result.get('boundary_id')})[/dim]")
+    if figure:
+        try:
+            boundary_mod.render_figure(db, cfg, figure, lhs_only=lhs_only)
+            console.print(f"[green]figure[/green] → {figure}")
+        except boundary_mod.BoundaryError as e:
+            console.print(f"[yellow]figure skipped:[/yellow] {e}")
 
 
 if __name__ == "__main__":

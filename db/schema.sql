@@ -110,3 +110,24 @@ CREATE TABLE IF NOT EXISTS scenario_plan (
     attempts     INTEGER NOT NULL DEFAULT 0,
     last_error   TEXT
 );
+
+-- Decision-boundary models (boundary discovery): one row per analysis run.
+-- The model itself is not serialized; the row records what was fit, on what
+-- data, and how well it distinguished critical from non-critical scenarios.
+CREATE TABLE IF NOT EXISTS boundary_models (
+    boundary_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at    TEXT NOT NULL,
+    scope         TEXT NOT NULL,          -- e.g. 'all sweeps' or 'lhs sweep 1'
+    metric        TEXT NOT NULL,
+    direction     TEXT NOT NULL,
+    tau           REAL NOT NULL,
+    tau_source    TEXT NOT NULL,
+    n_samples     INTEGER NOT NULL,
+    n_critical    INTEGER NOT NULL,
+    base_rate     REAL NOT NULL,
+    metrics_json   TEXT NOT NULL,         -- CV metrics for RF and LR
+    importances_json TEXT NOT NULL,       -- RF importances, sorted desc
+    terms_json      TEXT NOT NULL,        -- signed standardized LR terms (main + pairwise)
+    params_json     TEXT NOT NULL,        -- parameter names used as columns
+    config_json     TEXT                  -- caveats/options (lhs_only, cv folds, ...)
+);
