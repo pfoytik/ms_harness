@@ -142,6 +142,8 @@ Checked 2026-12-20:
 
 ## Known sharp edges
 
+- **SP nominal (fixed 2026-12-20).** Before the fix, the analyzer counted an input as elevated when it was above the *sample mean*, about 0.5 for a closure, not above its configured nominal of 0.75. In the ES-22 campaign that miscounted 27/168 runs as HRBT-closed and 53 as I-64-closed. That distorted the surprise scores and the sweep 2/3 boxes (see `objective.sp_nominal` in docs/TOOL_INTEGRATION.md). Results that use the actual closure state are unaffected.
+
 1. If the engine is killed by `timeout` (7 h), `rc ≠ 0` → adapter discards the
    result → harness marks the scenario **failed**, not censored. (Exit code 100,
    stranded zones, is the one non-zero code accepted as a result.) The engine's

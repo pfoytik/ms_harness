@@ -63,6 +63,7 @@ One float per scenario. Examples: `overall_system_resilience` (0–100), `unserv
 - `critical_direction`: `below` (e.g. resilience) or `above` (e.g. unserved load).
 - `critical_threshold` (fixed) **or** `critical_threshold_quantile` (e.g. 0.5 → worst half of a baseline ensemble). For new tools, quantile-relative thresholds are more robust until you know the output distribution.
 - `element_potential`: what counts as the "expected" driver — `paths_to_exit` (topological, default), `likelihood`, `betweenness`, or `sme` (explicit list `sme_expected_drivers`). This defines *surprise*: criticals that don't load on the expected drivers are the interesting ones. For a new domain, `paths_to_exit` on the dependency graph is a fine default; `sme` is best once the domain expert has named suspect components.
+- `sp_nominal` (objective, optional): what "elevated" means when computing Scenario Potential and the expected-driver labels. `configured` (default since 2026-12-20) compares each input with its `nominal` from `discover_inputs`; set nominals so that `value > nominal` is exactly the degraded state (e.g. a toggle's nominal = its threshold). `sample_mean` (the old behaviour) compares with the column mean of the analyzed data; keep it only to reproduce earlier results.
 - `sme_notes` / `sme_context`: free text the AI reads. Cheap and high-leverage — describe the failure modes you worry about.
 
 ### 1.4 How expensive is one run?
