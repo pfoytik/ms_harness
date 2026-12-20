@@ -10,6 +10,13 @@ The harness inputs are scalar knobs applied to one fixed base scenario
   <closure id>     hour-0 permanent closure toggle, one per entry in closures.json;
                    CLOSED iff value > closure_threshold
 
+  scenario         (optional; only when adapter_config.scenarios is set) which base
+                   scenario to run: [0,1] is split into equal bins over the scenario
+                   list sorted by baseline clearance (lightest first), so the input is
+                   an ordinal severity axis and PRIM bounds on it are meaningful.
+                   The spec carries that scenario's baseline so build_and_run.py
+                   can report added_clearance_h = clearance_h - baseline.
+
 Nominal values reproduce the calibrated baseline exactly (original 8-hr
 departure schedule, original background file, no closures). A toggle's nominal
 equals closure_threshold, so the harness's "value > nominal" degraded test in
@@ -58,6 +65,40 @@ def _closure_links(adapter_config: dict) -> dict:
     return {n: [str(l) for l in allc[n]] for n in names}
 
 
+def fleet_scenarios(adapter_config: dict) -> list[tuple[str, float]]:
+    """[(scenario, baseline_h)] sorted by baseline clearance, or [] if single-scenario."""
+    names = adapter_config.get("scenarios") or []
+    if not names:
+        return []
+    base = adapter_config.get("scenario_baselines_h", {})
+    missing = [n for n in names if n not in base]
+    if missing:
+        raise ValueError(f"scenario_baselines_h missing for {missing}")
+    for n in names:
+        if not os.path.isdir(os.path.join(adapter_config["scenarios_root"], n)):
+            raise ValueError(f"scenario dir not found: {n}")
+    return sorted(((n, float(base[n])) for n in names), key=lambda t: (t[1], t[0]))
+
+
+def scenario_for(value: float, adapter_config: dict) -> tuple[int, str, float]:
+    """Map a [0,1] scenario input to (index, name, baseline_h): equal-width bins."""
+    fl = fleet_scenarios(adapter_config)
+    i = min(len(fl) - 1, max(0, int(float(value) * len(fl))))
+    return (i, *fl[i])
+
+
+def _scenario_nominal(adapter_config: dict) -> float:
+    """Just below the top edge of nominal_scenario's bin (default: base_scenario, else
+    the lightest). It still maps to that scenario (smoke run = its baseline), and the
+    analyzer's "value > nominal = elevated" test is then true exactly for heavier
+    scenarios, not for the upper half of the nominal scenario's own bin."""
+    fl = fleet_scenarios(adapter_config)
+    names = [n for n, _ in fl]
+    want = adapter_config.get("nominal_scenario", adapter_config.get("base_scenario"))
+    i = names.index(want) if want in names else 0
+    return (i + 1) / len(fl) - 1e-6
+
+
 def discover_inputs(adapter_config: dict) -> list[dict]:
     thr = float(adapter_config.get("closure_threshold", 0.75))
     rh = adapter_config.get("response_hours_range", [2, 24])
@@ -72,6 +113,15 @@ def discover_inputs(adapter_config: dict) -> list[dict]:
         {"id": "background_mult", "type": "float", "range": [float(bg[0]), float(bg[1])], "nominal": 1.0,
          "description": "Multiplier on background-traffic proportions (each adds 3.1*p+0.5 phantom length per vehicle), clipped to [0,1]"},
     ]
+    fl = fleet_scenarios(adapter_config)
+    if fl:
+        specs.append({
+            "id": "scenario", "type": "float", "range": [0.0, 1.0],
+            "nominal": _scenario_nominal(adapter_config),
+            "description": "Base evacuation scenario, ordinal by baseline clearance: [0,1] split into "
+                           f"{len(fl)} equal bins, lightest first: "
+                           + ", ".join(f"{n} ({b:g} h)" for n, b in fl),
+        })
     for name in _closure_links(adapter_config):
         specs.append({
             "id": name, "type": "float", "range": [0.0, 1.0], "nominal": thr,
@@ -90,8 +140,16 @@ def process(scenario: dict, adapter_config: dict) -> str:
         return float(scenario.get(k, specs[k]["nominal"]))
 
     closed = [n for n in links if val(n) > thr]
+    if "scenario" in specs:
+        s_idx, s_name, s_base = scenario_for(val("scenario"), adapter_config)
+    else:
+        s_idx, s_name, s_base = 0, adapter_config["base_scenario"], \
+            adapter_config.get("scenario_baselines_h", {}).get(adapter_config["base_scenario"])
     spec = {
-        "base_dir": os.path.join(adapter_config["scenarios_root"], adapter_config["base_scenario"]),
+        "base_dir": os.path.join(adapter_config["scenarios_root"], s_name),
+        "scenario": s_name,
+        "scenario_index": s_idx,
+        "baseline_h": s_base,
         "engine": adapter_config["engine"],
         "engine_timeout": adapter_config.get("engine_timeout", "7h"),
         "num_threads": int(adapter_config.get("num_threads", 3)),
@@ -113,8 +171,11 @@ def describe_model(adapter_config: dict) -> dict:
     return {
         "summary": (
             "Mesoscopic hurricane-evacuation traffic simulation of Hampton Roads, Virginia "
-            f"(base scenario {adapter_config['base_scenario']}; ~2,200 TAZs, ~13k links). "
-            "Vehicles depart per an hourly schedule, are admitted onto A* paths only up to the "
+            + (f"(base scenarios {', '.join(n for n, _ in fleet_scenarios(adapter_config))}, chosen by the "
+               "'scenario' input; ~2,200 TAZs, ~13k links). "
+               if fleet_scenarios(adapter_config) else
+               f"(base scenario {adapter_config['base_scenario']}; ~2,200 TAZs, ~13k links). ")
+            + "Vehicles depart per an hourly schedule, are admitted onto A* paths only up to the "
             "remaining hourly capacity of every segment on the path (unadmitted flow waits at the "
             "origin), and the run ends when every zone is empty. Binding bottlenecks are I-64, the "
             "Hampton Roads Beltway, and low-speed one-lane ramps; water crossings (HRBT, MMMBT, "
@@ -125,5 +186,8 @@ def describe_model(adapter_config: dict) -> dict:
             "expected-worse direction for demand and background. Each closure input is a toggle: "
             f"closed iff value > {adapter_config.get('closure_threshold', 0.75)}. Closures are hour-0 and "
             "permanent (timed closures are not supported by the engine)."
+            + (" 'scenario' is ordinal: higher = heavier base scenario (longer baseline clearance); "
+               "use added_clearance_h (clearance minus that scenario's own baseline) to compare "
+               "across scenarios." if fleet_scenarios(adapter_config) else "")
         ),
     }

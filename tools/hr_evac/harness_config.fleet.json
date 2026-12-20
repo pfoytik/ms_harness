@@ -1,0 +1,239 @@
+{
+  "project": {
+    "name": "Hampton Roads evacuation - fleet-level critical scenario discovery",
+    "created": "2026-12-20",
+    "description": "Combinations of base scenario, hour-0 closures, response-curve length, demand and background traffic that add the most clearance time over each scenario's own baseline, across 6 base scenarios spanning the clearance range."
+  },
+  "tool": {
+    "name": "RTE-PM Evacuation Simulation Engine (closure build)",
+    "version": "net8.0 2026-11-20",
+    "domain": "hurricane evacuation traffic simulation",
+    "description": "Mesoscopic evacuation simulation of Hampton Roads, VA. Hourly departure schedules per TAZ are assigned to A* paths subject to path capacity; output is the time until every zone is empty.",
+    "adapter": "hr_evac",
+    "adapter_config": {
+      "scenarios_root": "/path/to/Simulation_Engine_Inputs",
+      "base_scenario": "ES-22",
+      "engine": "/path/to/engine_closures/EvacuationSimulationEngine",
+      "closures_file": "/path/to/closure_weekend/closures.json",
+      "closures": [
+        "HRBT_NB",
+        "MMMBT_NB",
+        "DowntownTunnel_WB",
+        "JRB",
+        "I64_WB_Williamsburg",
+        "US58_WB_Suffolk",
+        "US460_WB",
+        "US17_NB_Gloucester"
+      ],
+      "closure_threshold": 0.75,
+      "response_hours_range": [
+        2,
+        24
+      ],
+      "demand_scale_range": [
+        0.8,
+        1.2
+      ],
+      "background_mult_range": [
+        0.5,
+        1.5
+      ],
+      "num_threads": 3,
+      "engine_timeout": "9h",
+      "smoke_timeout_s": 32400,
+      "smoke_cache": "",
+      "archive_dir": "",
+      "scenarios": [
+        "ES-27",
+        "ES-22",
+        "ES-06",
+        "ES-05",
+        "ES-48",
+        "ES-52"
+      ],
+      "scenario_baselines_h": {
+        "ES-27": 20.75,
+        "ES-22": 24.25,
+        "ES-06": 32.083,
+        "ES-05": 43.5,
+        "ES-48": 51.666,
+        "ES-52": 79.833
+      },
+      "nominal_scenario": "ES-22"
+    }
+  },
+  "inputs": {
+    "discovery": "dynamic",
+    "description": "4 continuous knobs (scenario, response_hours, demand_scale, background_mult) + 8 hour-0 closure toggles (closed iff value > 0.75). scenario is ordinal over 6 base scenarios sorted by baseline clearance: ES-27 20.75 h, ES-22 24.25, ES-06 32.08 (lane reversal), ES-05 43.5, ES-48 51.67 (lane reversal), ES-52 79.83.",
+    "sme_notes": "The HRBT closure is expected to dominate everywhere, and heavier scenarios are expected to lose more time to the same closures. On ES-22 the HRBT, MMMBT and US-58 west closures compound: +7.8, then +11.6, then +6.9 h at nominal demand."
+  },
+  "outputs": [
+    {
+      "id": "added_clearance_h",
+      "description": "Clearance minus the chosen base scenario's own nominal baseline (8 h curve, demand 1, background 1, no closures); censored runs use the 120 h cap",
+      "type": "float",
+      "range": [
+        -20,
+        120
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "clearance_h",
+      "description": "Hours until every zone is empty; censored at last simulated hour if never cleared",
+      "type": "float",
+      "range": [
+        0,
+        200
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "cleared",
+      "description": "1 if all zones emptied, 0 if censored",
+      "type": "float",
+      "range": [
+        0,
+        1
+      ],
+      "higher_is_better": true
+    },
+    {
+      "id": "last_hour",
+      "description": "Last simulated hour written to comp/",
+      "type": "float",
+      "range": [
+        0,
+        200
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "peak_in_network",
+      "description": "Peak vehicles in network (sim.log)",
+      "type": "float",
+      "range": [
+        0,
+        1000000.0
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "veh_hours_in_network",
+      "description": "Sum of hourly vehicles-in-network counts",
+      "type": "float",
+      "range": [
+        0,
+        100000000.0
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "closed_link_veh",
+      "description": "Max throughput on any closed link; must be 0",
+      "type": "float",
+      "range": [
+        0,
+        1000000.0
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "nopath_msgs",
+      "description": "Count of 'No paths to any' messages in sim.log",
+      "type": "float",
+      "range": [
+        0,
+        1000000.0
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "runtime_s",
+      "description": "Engine wall-clock seconds",
+      "type": "float",
+      "range": [
+        0,
+        1000000.0
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "scenario_index",
+      "description": "Index of the base scenario in baseline order (0 = lightest)",
+      "type": "float",
+      "range": [
+        0,
+        5
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "scenario_baseline_h",
+      "description": "Nominal baseline clearance of the chosen base scenario",
+      "type": "float",
+      "range": [
+        0,
+        120
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "stranded",
+      "description": "1 if zones still held vehicles that could not be routed (engine exit 100)",
+      "type": "float",
+      "range": [
+        0,
+        1
+      ],
+      "higher_is_better": false
+    },
+    {
+      "id": "demand_total",
+      "description": "Total evacuating vehicles after demand scaling",
+      "type": "float",
+      "range": [
+        0,
+        10000000.0
+      ],
+      "higher_is_better": false
+    }
+  ],
+  "objective": {
+    "critical_metric": "added_clearance_h",
+    "critical_direction": "above",
+    "critical_threshold_quantile": 0.5,
+    "critical_threshold": null,
+    "surprise_definition": "Large added clearance (over the scenario's own baseline) WITHOUT the HRBT closure and without elevated demand, or on a light base scenario: i.e. driven by secondary closures, response-curve length, background traffic, or a scenario-specific weakness.",
+    "element_potential": "sme",
+    "sme_expected_drivers": {
+      "HRBT_NB": 1.0,
+      "scenario": 0.6,
+      "demand_scale": 0.5,
+      "MMMBT_NB": 0.4
+    },
+    "sme_context": "Metric is added clearance over each base scenario's own nominal baseline. Single hour-0 closures (8 h curve) added, in hours: ES-27: HRBT 5.2, I-64 WB 1.9, US-17 2.0, US-58 1.6, MMMBT 1.0, AllCrossings 11.1. ES-22: HRBT 7.8, US-58 2.6, MMMBT 2.2, I-64 WB 1.4, AllCrossings 17.8. ES-06 (lane reversal): I-64 WB 5.3, US-17 4.3, HRBT 2.4, US-58 2.3, AllCrossings 8.4. ES-05: HRBT 6.2, US-17 5.2, I-64 WB 4.2, US-58 4.0, AllCrossings 23.6. ES-48 (lane reversal): I-64 WB 6.8, US-17 4.4, US-58 4.2, HRBT 4.1, AllCrossings 16.7. ES-52: HRBT 10.1, US-17 9.5, US-58 8.8, I-64 WB 8.4, MMMBT 5.0; AllCrossings never cleared (censored at 120 h). US-460 and the Downtown Tunnel added under 1.6 h everywhere. ES-22 factorial (demand 1.0): HRBT +7.8, then MMMBT +11.6, then US-58 west +6.9 h (50.6 h total); HRBT x MMMBT interaction +5.9 h. Response curve 2 vs 24 h changes clearance by +5 h on ES-27, +3.8 on ES-22, and under 2 h on the heavier scenarios (ES-52 flat). Clearance jitters about +/-1 h. Runtimes range from about 1.5 h (ES-27) to 5+ h (ES-52) at 24 engines."
+  },
+  "sampling": {
+    "initial_n": 72,
+    "sweep_budget": 160,
+    "min_box_support": 10,
+    "alpha": 0.1,
+    "followup_fraction": 0.3,
+    "lambda_schedule": [
+      [
+        1.0,
+        0.0
+      ],
+      [
+        0.5,
+        1.0
+      ],
+      [
+        0.25,
+        1.5
+      ]
+    ]
+  },
+  "_comment": "Template: copy to harness_config.fleet.local.json (git-ignored) and set the /path/to/ entries. Fleet mode: the 'scenario' input picks one of adapter_config.scenarios (ordinal by scenario_baselines_h); critical metric is added_clearance_h. Use its own DB (see launch.sh fleet-*)."
+}

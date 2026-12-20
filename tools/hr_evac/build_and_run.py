@@ -246,6 +246,11 @@ def main():
             if rc in ok_rc else None
         if res is not None:
             res["demand_total"] = float(demand_total)
+            if spec.get("baseline_h") is not None:
+                # fleet mode: compare across base scenarios on the added time
+                res["scenario_index"] = float(spec["scenario_index"])
+                res["scenario_baseline_h"] = float(spec["baseline_h"])
+                res["added_clearance_h"] = res["clearance_h"] - float(spec["baseline_h"])
             rc = 0
     except Exception as e:
         res, rc = None, rc or 97

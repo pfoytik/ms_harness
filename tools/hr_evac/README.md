@@ -74,7 +74,43 @@ means the closures didn't apply (bad scenario.xml edit, wrong link IDs).
 `clearance_h` (objective), `cleared`, `stranded`, `stranded_veh`, `last_hour`,
 `peak_in_network`, `veh_hours_in_network`, `closed_link_veh`, `nopath_msgs`,
 `demand_total` (sum of `TAZ_Demand` actually simulated — check it scales with
-`demand_scale`), `runtime_s`.
+`demand_scale`), `runtime_s`. Fleet mode adds `added_clearance_h`,
+`scenario_index`, `scenario_baseline_h`.
+
+## Fleet mode (scenario as an input)
+
+Set `adapter_config.scenarios` (list of `ES-XX` dirs) and `scenario_baselines_h`
+(each one's nominal clearance: 8 h curve, demand 1, background 1, no closures;
+from `clearance_by_curve_v2.csv`). The adapter then adds a 12th input,
+`scenario` in [0,1]. That range is split into equal bins over the scenarios
+**sorted by baseline clearance**, so `scenario` is an ordinal severity axis and
+PRIM bounds on it mean "lighter / heavier base scenarios". Its nominal is just below the
+top of the bin of `nominal_scenario` (default `base_scenario`). The nominal smoke run is
+then that scenario's baseline, and values above the nominal are exactly the heavier
+scenarios, which is what the analyzer counts as "elevated".
+
+Each run also reports `added_clearance_h` = `clearance_h` − that scenario's
+baseline, plus `scenario_index` and `scenario_baseline_h`. Use
+`added_clearance_h` as the critical metric. Raw clearance with one global
+threshold would only rediscover the slow scenarios. Without `scenarios` the
+adapter behaves exactly as before: 11 inputs, no extra metrics.
+
+`harness_config.fleet.json` is the template: 6 scenarios ES-27, ES-22, ES-06,
+ES-05, ES-48, ES-52, covering 20.75–79.8 h, two of them with lane reversal.
+`launch.sh fleet-screen|fleet-run|...` uses
+`harness_config.fleet[.screen].local.json` and the DBs `hr_evac_fleet[_screen].db`.
+It also uses its own AI exchange dir, `ai_exchange/hr_evac_fleet`, and a 9.5 h
+timeout. Pass that dir to `wait_for_ai_request.sh` and as the third argument of
+`put_ai_response.sh`.
+
+Checked 2026-12-20:
+
+- All 8 closures' link IDs exist on all 82 scenarios, with identical geometry and
+  lane counts.
+- Lane reversal (23 scenarios, 12,523 links) only removes 70 I-64 / HR Beltway
+  eastbound links and widens 23 others, so it adds no bypass around any closure.
+- ES-52 with all three crossings closed (AllCrossings) ran to the engine's 120 h
+  cap, so `added_clearance_h` is censored at about +40 h there.
 
 ## Operational numbers (measured 2026-12-19, 16-wide, 2×Xeon Gold 6248 / 187 GB)
 
@@ -143,5 +179,6 @@ tools/hr_evac/
   output_processor.py    # parse comp/ → metrics dict; closure-integrity check
   run_model.sh           # spec -> python3 -I build_and_run.py
   harness_config.json    # template (placeholder paths); local copy is harness_config.local.json (gitignored)
-  launch.sh              # screen / run / run-resume / screen-resume launcher
+  harness_config.fleet.json  # fleet-mode template (scenario input, added_clearance_h)
+  launch.sh              # [fleet-]screen / run / run-resume / screen-resume launcher
 ```
