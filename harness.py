@@ -1205,6 +1205,30 @@ def explore(config, db, rounds, per_round, patience, max_scenarios, seed, lambda
 
 
 @cli.command()
+@click.option("--config", required=True, help="Path to harness_config.json")
+@click.option("--notes", "notes_file", type=click.Path(exists=True), default=None,
+              help="Extra context file (e.g. campaign notes) to seed the model brief")
+@click.option("--check", "check_only", is_flag=True,
+              help="Report SME field status and provenance, then exit (no AI, no prompts)")
+@click.option("--brief", "brief_only", is_flag=True,
+              help="Print the model brief and exit (no AI, no prompts)")
+@click.option("--no-estimates", is_flag=True,
+              help="Ask the questions without AI-proposed answers")
+@click.option("--replay", type=click.Path(exists=True), default=None,
+              help="Replay a scripted transcript (JSON list of {role: human|ai, response})")
+@click.option("--profile", "profile_path", default=None,
+              help="Sidecar output path (default: <config> with .sme_profile.json suffix)")
+@click.option("--no-backup", is_flag=True, help="Do not back up the config before writing")
+def sme(config, notes_file, check_only, brief_only, no_estimates, replay, profile_path, no_backup):
+    """Structured SME interview: brief -> estimates -> your answers -> refined -> sidecar."""
+    from core import sme_interview
+    sys.exit(sme_interview.run_sme_interview(
+        config, notes_file=notes_file, check=check_only, brief_only=brief_only,
+        no_estimates=no_estimates, replay=replay, profile_path=profile_path,
+        backup=not no_backup))
+
+
+@cli.command()
 @click.option("--output", default="harness_config.json",
               help="Output path for generated config")
 def new(output):

@@ -130,6 +130,7 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 | `status` | Show DB summary and latest findings |
 | `chat`   | Open AI conversation about current results |
 | `new`    | Onboarding conversation to generate a new config (requires API key) |
+| `sme`    | Structured SME interview — brief → estimates → your answers → refined config + provenance sidecar (see [`docs/SME_INTERVIEW.md`](docs/SME_INTERVIEW.md)) |
 
 ### `run` options
 
@@ -532,12 +533,14 @@ ms_harness/
 │   ├── analyzer.py         PRIM analysis and metrics
 │   ├── sobol.py            Sobol' sensitivity analysis
 │   ├── morris.py           Morris (elementary effects) screening
-│   └── conversation.py     Claude API via httpx, AI preamble, manual mode
+│   ├── conversation.py     Claude API via httpx, AI preamble, manual mode
+│   └── sme_interview.py    Structured SME elicitation (harness.py sme)
 ├── docs/
 │   ├── related_work_and_gap.md
 │   ├── TWO_PHASE_STRATEGY.md       Two-phase critical scenario discovery strategy
 │   ├── MORRIS_SCREENING.md         Morris screening — method, integration, validation
 │   ├── TOOL_INTEGRATION.md         Guide to wiring up a new M&S tool (adapter contract, config, verification)
+│   ├── SME_INTERVIEW.md           Structured SME elicitation (`harness.py sme`)
 │   ├── case_study_sme_context_bayes_sampler.md   SME-context case study
 │   └── case_study_data/    Case-study config, scenario CSV, AI prompts, analysis script
 ├── db/
