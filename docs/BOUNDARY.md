@@ -47,7 +47,11 @@ because it only needs stored `(inputs, metric)` rows.
 ## When it runs
 
 - **Automatically** at the end of `harness.py run` (opt out with `--no-boundary`).
-  Failures never abort a campaign; you get a one-line warning instead.
+  Failures never abort a campaign; you get a one-line warning instead. The
+  auto-run also writes a decision-surface figure (top importance input pairs,
+  predicted P(critical) filled contour, 0.5 contour in black) next to the DB as
+  `<db-stem>.boundary.png`; if matplotlib is missing or rendering fails you get
+  a one-line warning instead of a broken campaign.
 - **Standalone**: `harness.py boundary --config CFG --db DB [--lhs-only] [--model rf|hist_gb] [--figure out.png]`
 - `--lhs-only` fits on the initial LHS sweep only. The default uses *all*
   stored scenarios, which in a targeted campaign oversamples criticals —
@@ -95,6 +99,8 @@ Boundary fit on 1000 scenarios (374 critical, base rate 37.4%, tau=73.8 via q0.5
 ## Storage
 
 `boundary_models` table: one row per fit — scope (`all sweeps` / `lhs sweep N`),
-τ and its source, n, base rate, RF/LR cross-validated metrics (JSON), RF
-importances, LR coefficients (JSON), parameter order, and config flags
-(`lhs_only`, seed).
+τ and its source, n, base rate, model name, cross-validated metrics (JSON),
+permutation importances, LR coefficients (JSON), parameter order, and config
+flags (`lhs_only`, seed, `model`). The auto-run additionally writes a
+`<db-stem>.boundary.png` figure next to the database (standalone
+`boundary --figure path.png` lets you choose the location).

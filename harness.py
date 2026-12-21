@@ -350,6 +350,12 @@ def _emit_boundary(cfg, db):
         return
     console.print("\n[bold]Decision boundary[/bold]  [dim](critical vs non-critical)[/dim]")
     console.print(boundary_mod.boundary_for_humans(result))
+    try:
+        fig_path = Path(db).with_name(Path(db).stem + ".boundary.png")
+        boundary_mod.render_figure(db, cfg, str(fig_path))
+        console.print(f"[dim]boundary figure → {fig_path}[/dim]")
+    except Exception as e:
+        console.print(f"[yellow]Boundary figure skipped:[/yellow] {e}")
 
 
 @cli.command()

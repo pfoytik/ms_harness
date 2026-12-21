@@ -133,7 +133,7 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 | `new`    | Onboarding conversation to generate a new config (requires API key) |
 | `sme`    | Structured SME interview — brief → estimates → your answers → refined config + provenance sidecar (see [`docs/SME_INTERVIEW.md`](docs/SME_INTERVIEW.md)) |
 
-The `boundary` command also fits at the end of every `run` (opt out with `--no-boundary`) and stores each fit in the `boundary_models` table. See [`docs/BOUNDARY.md`](docs/BOUNDARY.md).
+The `boundary` command also fits at the end of every `run` (opt out with `--no-boundary`), stores each fit in the `boundary_models` table, and saves a decision-surface figure next to the DB as `<db-stem>.boundary.png`. See [`docs/BOUNDARY.md`](docs/BOUNDARY.md).
 
 ### `run` options
 
@@ -538,7 +538,7 @@ ms_harness/
 │   ├── morris.py           Morris (elementary effects) screening
 │   ├── conversation.py     Claude API via httpx, AI preamble, manual mode
 │   ├── criticality.py      Shared frozen-tau criticality definition (analyzer + boundary)
-│   ├── boundary.py         Decision-boundary discovery (RF + logistic, stored in boundary_models)
+│   ├── boundary.py         Decision-boundary discovery (boosted trees + logistic, stored in boundary_models)
 │   └── sme_interview.py    Structured SME elicitation (harness.py sme)
 ├── docs/
 │   ├── related_work_and_gap.md
