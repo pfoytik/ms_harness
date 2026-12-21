@@ -204,6 +204,13 @@
     "critical_direction": "above",
     "critical_threshold_quantile": 0.5,
     "critical_threshold": null,
+    "critical_also": [
+      {
+        "metric": "cleared",
+        "op": "<",
+        "value": 0.5
+      }
+    ],
     "surprise_definition": "Large added clearance (over the scenario's own baseline) WITHOUT the HRBT closure and without elevated demand, or on a light base scenario: i.e. driven by secondary closures, response-curve length, background traffic, or a scenario-specific weakness.",
     "element_potential": "sme",
     "sme_expected_drivers": {

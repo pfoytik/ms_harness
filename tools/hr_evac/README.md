@@ -111,6 +111,11 @@ Checked 2026-12-20:
   eastbound links and widens 23 others, so it adds no bypass around any closure.
 - ES-52 with all three crossings closed (AllCrossings) ran to the engine's 120 h
   cap, so `added_clearance_h` is censored at about +40 h there.
+  The fleet configs therefore set `objective.critical_also` to
+  `[{"metric": "cleared", "op": "<", "value": 0.5}]`: a run that does not
+  clear by the cap is critical whatever its added hours. The fleet test
+  (2026-12-20) hit this: ES-52 worst case stopped at 120 h, about 236,000
+  vehicles still in the network.
 
 ## Operational numbers (measured 2026-12-19, 16-wide, 2×Xeon Gold 6248 / 187 GB)
 

@@ -97,6 +97,27 @@ def _compute_potentials(potential_type: str, node_ids: list[str],
     raise ValueError(f"Unknown potential_type: {potential_type!r}")
 
 
+# ── Extra critical rules (e.g. censored runs) ─────────────────────────────────
+
+_OPS = {"<": np.less, "<=": np.less_equal, ">": np.greater,
+        ">=": np.greater_equal, "==": np.equal, "!=": np.not_equal}
+
+
+def _critical_also_mask(config: dict, valid: list, out_map: dict) -> tuple[np.ndarray, list]:
+    """objective.critical_also: list of {"metric", "op", "value"} rules. A run
+    matching any rule is critical whatever its critical_metric value (e.g. a
+    run that hit the engine cap: {"metric": "cleared", "op": "<", "value": 0.5}).
+    A run missing the rule's metric does not match it."""
+    rules = config["objective"].get("critical_also") or []
+    mask = np.zeros(len(valid), dtype=bool)
+    for r in rules:
+        op = _OPS[r.get("op", "==")]
+        vals = np.array([out_map[sid].get(r["metric"], np.nan) for sid in valid], dtype=float)
+        with np.errstate(invalid="ignore"):
+            mask |= ~np.isnan(vals) & op(vals, float(r["value"]))
+    return mask, rules
+
+
 # ── Nominal used for "elevated" (SP, driver labels) ───────────────────────────
 
 def _configured_nominals(config: dict) -> dict:
@@ -400,7 +421,12 @@ def analyze(sweep_id: int, db_path: str, config: dict,
             tau = float(np.quantile(y, tau_q))
             tau_source = f"q{tau_q:g} of analyzed data"
     tau_raw       = (100.0 - tau) if direction == "below" else tau
-    critical_mask = y >= tau
+    # objective.critical_also: runs matching a rule are critical regardless of
+    # the metric; their y is lifted to tau so Z/PRIM treat them as critical too.
+    forced_mask, also_rules = _critical_also_mask(config, valid, out_map)
+    y_cmp = y.copy()
+    y = np.where(forced_mask, np.maximum(y, tau), y)
+    critical_mask = (y >= tau) | forced_mask
 
     # Z scores
     Z, t_norm, sp_norm = _surprise_scores(y, sp_vals, lambda1=lambda1, lambda2=lambda2)
@@ -509,6 +535,9 @@ def analyze(sweep_id: int, db_path: str, config: dict,
         "tau_quantile":       tau_q,
         "tau_raw":            float(tau_raw),
         "tau_source":         tau_source,
+        "critical_also":      also_rules,
+        "n_forced_critical":  int(forced_mask.sum()),
+        "n_forced_only":      int((forced_mask & ~(y_cmp >= tau)).sum()),
         "sp_nominal":         nominal_source,
         "sp_nominal_values":  {k: round(float(v), 4) for k, v in nominal.items()},
         "potential_type":     potential_type,
