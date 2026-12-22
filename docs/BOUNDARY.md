@@ -104,3 +104,63 @@ permutation importances, LR coefficients (JSON), parameter order, and config
 flags (`lhs_only`, seed, `model`). The auto-run additionally writes a
 `<db-stem>.boundary.png` figure next to the database (standalone
 `boundary --figure path.png` lets you choose the location).
+
+## Layer-value diagnostic (`scripts/layer_value.py`)
+
+Answers "how many boundary layers does this model support, and which strata
+earn one?" — a selection criterion to replace fixing a layer count a priori.
+For each stratum (set of inputs, added cumulatively in the order given), it
+fits a HistGradientBoosting classifier with 5-fold out-of-fold prediction and
+reports held-out log-loss / AUC / PR-AUC / balanced accuracy / Brier and the
+**residual uncertain mass**: the share of OOF predictions inside [0.35, 0.65],
+the model-disagreement band used elsewhere in the harness. Add layers until
+the deltas go flat; the scree (`--figure`) shows the elbow.
+
+```
+.venv/bin/python scripts/layer_value.py --db /path/to.db [--cv-seed 7] \
+    [--strata layers.json] [--out-json out.json] [--figure scree.png] [--greedy]
+```
+
+Strata come from `--strata` (inline JSON or a file) or default to the
+net_local_02 preset `exits=33/34, near_exit=23–31, mid_ladder=14–22,
+chokepoint=10–13, entries=1–9/32`. Note: node 32 is often clamped in the
+bounded in-band ensemble and is then absent from the DB (the script drops it
+with a note). `--threshold`/`--comparison` default to
+`overall_system_resilience <= 25`; pass the run's actual tau/direction
+otherwise. This is a diagnostic — not wired into `harness.py`, and it does not
+re-simulate anything.
+
+**net_local_02, 100k in-band ensemble** (exits ∈ [0.25, 1.0], node 32 = 0;
+critical = resilience ≤ 25). OOF AUC by layer added:
+
+| layer added        | AUC   | uncertain mass |
+|--------------------|-------|----------------|
+| exits              | 0.760 | 0.353 |
+| + near_exit (23–31)| 0.796 | 0.289 |
+| + mid_ladder (14–22)| 0.798 | 0.289 |
+| + chokepoint (10–13)| 0.951 | 0.137 |
+| + entries (1–9)    | 0.962 | 0.140 |
+
+Repeats within ±0.001 AUC across fold seeds (cv-seed 7) and across
+independent seed halves (777+555+31337 AUC 0.760→0.961; 424242+888 AUC
+0.759→0.961; uncertain mass 0.35→0.14 both). Greedy ordering picks
+chokepoint first, then exits, then near_exit.
+
+Reading: **two decision layers** (exits as gate, chokepoint 10–13 as the
+resolver) carry essentially the whole boundary; near_exit is a minor third;
+**mid_ladder and entries add nothing** once upstream layers are included. A
+fixed N-layer count (e.g. 4) is not supported by this ensemble — use the
+scree, not a convention.
+
+Caveats: single CV design (replicate with `--cv-seed` and/or an independent
+ensemble before publishing layer counts); deltas below ~0.01 AUC are ties;
+the residual-uncertainty metric is model-class specific; strata boundaries
+are a choice, not a given — sensitivity to the grouping should be checked
+when reusing on other networks.
+
+## Layer-boundary atlas
+
+See [LAYER_ATLAS.md](LAYER_ATLAS.md) for the conditioned, per-layer boundary
+variant (`harness.py layer-atlas`), which fits each layer inside the
+uncertainty zone left by prior layers and renders one boundary panel per
+layer. Complement, not replacement, for the global boundary above.

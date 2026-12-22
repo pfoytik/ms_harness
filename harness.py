@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from core import store, planner, runner, analyzer
 from core import boundary as boundary_mod
+from core import atlas as atlas_mod
 from core import findings as findings_mod
 from core import sobol as sobol_mod
 from core import morris as morris_mod
@@ -1328,6 +1329,46 @@ def boundary(config, db, lhs_only, figure, no_save, model):
             console.print(f"[green]figure[/green] → {figure}")
         except boundary_mod.BoundaryError as e:
             console.print(f"[yellow]figure skipped:[/yellow] {e}")
+
+
+@cli.command("layer-atlas")
+@click.option("--config", required=True, help="Path to harness_config.json")
+@click.option("--db",     required=True, help="SQLite samples DB; a bare filename is looked up in db/")
+@click.option("--lhs-only", is_flag=True, help="Restrict to the first LHS sweep")
+@click.option("--figure", default=None, type=click.Path(dir_okay=False, writable=True),
+              help="Write the atlas figure to this path (default: <db>.atlas.png next to the DB)")
+@click.option("--no-figure", is_flag=True, help="Skip figure generation")
+@click.option("--band", type=(float, float), default=(0.35, 0.65), show_default=True,
+              help="Uncertainty band on P(critical) defining each conditioned zone")
+@click.option("--no-save", is_flag=True, help="Do not persist layers to the atlas_layers table")
+def layer_atlas(config, db, lhs_only, figure, no_figure, band, no_save):
+    """Sequential layer-conditioned boundary atlas.
+
+    Fits one boundary per layer, each inside the "uncertain" zone left by the
+    previous layers (OOF band on P(critical)), and prints a per-layer report.
+    Layers come from boundary_atlas.layers in the config, or from topological
+    depth strata of the network (sinks first) when not configured.
+    """
+    db = _resolve_db(db)
+    console.print(BANNER)
+    cfg = _load_config(config)
+    if not os.path.exists(db):
+        console.print("[red]DB not found.[/red] Run 'harness.py run' first.")
+        sys.exit(1)
+    store.init_db(db)
+    if figure is None and not no_figure:
+        figure = os.path.splitext(db)[0] + ".atlas.png"
+    try:
+        result = atlas_mod.run_atlas(db, cfg, lhs_only=lhs_only, band=band,
+                                     save=not no_save, figure_path=(None if no_figure else figure))
+    except atlas_mod.AtlasError as e:
+        console.print(f"[yellow]layer-atlas:[/yellow] {e}")
+        sys.exit(1)
+    console.print(atlas_mod.atlas_for_humans(result))
+    if not no_save:
+        console.print(f"\n[dim]stored {len(result['layers'])} layer rows in atlas_layers (run {result.get('run_id')})[/dim]")
+    if result.get("figure"):
+        console.print(f"[green]figure[/green] -> {result['figure']}")
 
 
 if __name__ == "__main__":

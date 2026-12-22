@@ -1,0 +1,82 @@
+# Layer-boundary atlas (`harness.py layer-atlas`)
+
+One boundary per *layer*, each fit **inside the uncertainty left by the layers
+before it**. Answers: "given everything upstream cannot decide, what does this
+layer contribute, and what does its boundary look like?"
+
+This is deliberately different from `harness.py boundary` (one global fit) and
+from `scripts/layer_value.py` (adds layers cumulatively over the *full* data to
+scree-plot marginal value). Read them together:
+
+- boundary  → "what does the whole system's criticality boundary look like?"
+- layer-value scree → "how many layers does the data support?"
+- layer atlas → "what does each layer decide, and where?"
+
+## Method
+
+1. Resolve an **ordered** layer list (see below) — e.g. exits → near_exit →
+   mid_ladder → chokepoint → entries for net_local_02.
+2. Fit layer 1 on **all** scenarios (OOF predictions, stratified CV).
+3. Define the layer-1 *yellow zone*: OOF P(critical) ∈ [lo, hi] (default 0.35–0.65).
+4. Fit layer 2 only on the yellow-zone scenarios; recompute the zone from layer 2's
+   OOF probabilities; repeat. Stop when the zone is too small to fit
+   (< 60 scenarios or < 10 criticals), recording what was truncated.
+5. Output: per-layer table (OOF metrics, uncertain share, top-2 inputs by
+   permutation importance), an optional figure (one panel per layer, boundary
+   on the layer's top-2 inputs), and rows in the `atlas_layers` table.
+
+OOF predictions are used throughout, so no layer sees its own leakage.
+
+## Usage
+
+```bash
+.venv/bin/python harness.py layer-atlas --config <config.json> --db <db>
+```
+
+Options: `--lhs-only` (first sweep only), `--band LO HI`, `--figure PATH`
+(default `<db>.atlas.png`), `--no-figure`, `--no-save`.
+
+Layers are resolved in this order:
+
+1. `boundary_atlas.layers` in the config — explicit and recommended:
+   ```json
+   "boundary_atlas": {
+     "layers": [
+       {"name": "exits",      "inputs": ["33", "34"]},
+       {"name": "near_exit",  "inputs": ["23","24","25","26","27","28","29","30","31"]},
+       {"name": "mid_ladder", "inputs": ["14","15","16","17","18","19","20","21","22"]},
+       {"name": "chokepoint", "inputs": ["10","11","12","13"]},
+       {"name": "entries",    "inputs": ["1","2","3","4","5","6","7","8","9","32"]}
+     ]
+   }
+   ```
+2. Else auto from the network's topological depth (sinks first) — layer names
+   are `depth-dN`, which is only as interpretable as your network.
+
+## net_local_02 reference run
+
+100k-scenario in-band ensemble (exits ∈ [0.25, 1.0], node 32 clamped,
+resilience ≤ 25 = critical), explicit layers as above:
+
+```
+L1 exits       n=100,000 pos=50.3% | AUC 0.765 | bal-acc 0.697 | uncertain 41% | top: 33, 34
+L2 near_exit   n= 40,650 pos=51.6% | AUC 0.661 | bal-acc 0.617 | uncertain 66% | top: 26, 27
+L3 mid_ladder  n= 26,945 pos=51.8% | AUC 0.533 | bal-acc 0.522 | uncertain 100% | top: 18, 21
+L4 chokepoint  n= 26,914 pos=51.8% | AUC 0.886 | bal-acc 0.798 | uncertain 19% | top: 10, 11
+L5 entries     n=  5,148 pos=52.0% | AUC 0.664 | bal-acc 0.613 | uncertain 57% | top: 3, 4
+```
+
+Reading: exits qualify scenarios, near-exit (node 26) refines, mid-ladder is
+dead even in its native habitat (AUC ≈ 0.53, nothing leaves the yellow zone),
+and the chokepoint resolves nearly everything that remains. Do not average
+these AUCs; each conditions on a different, shrinking population.
+
+## Caveats
+
+- Zones are chosen by the model's own OOF uncertainty — bands and base rates
+  shift with the band choice; report the band with any numbers.
+- AUCs are not comparable across layers (different conditioned populations);
+  compare *within* a layer across seeds/configs.
+- Uncertainty at late layers (small n) is dominated by sampling noise.
+- Null/mid layers (mid_ladder) are a real finding, not a failure — the atlas
+  exists to distinguish "layer adds nothing" from "layer never got a chance".

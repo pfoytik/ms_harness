@@ -372,3 +372,30 @@ def latest_sweep_of_type(db_path: str, sweep_type: str):
     ).fetchone()
     conn.close()
     return row[0] if row else None
+
+
+def save_atlas_run(db_path: str, result: dict) -> str:
+    """Persist one layer-atlas run; returns the shared run_id."""
+    import uuid
+    run_id = uuid.uuid4().hex[:12]
+    conn = _connect(db_path)
+    for r in result["layers"]:
+        conn.execute(
+            """INSERT INTO atlas_layers
+               (run_id, created_at, scope, metric, direction, tau, tau_source,
+                band_lo, band_hi, lhs_only, seed,
+                layer_index, name, members_json, n, n_critical, base_rate,
+                metrics_json, uncertain_share, top2_json, importances_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (run_id, _now(), result["scope"], result["metric"], result["direction"],
+             result["tau"], result["tau_source"], result["band"][0], result["band"][1],
+             int(result.get("lhs_only", False)), result.get("seed", 12345),
+             r["layer_index"], r["name"], json.dumps(r["members"]),
+             r["n"], r["n_critical"], r["base_rate"],
+             json.dumps({k: r[k] for k in
+                         ("roc_auc", "pr_auc", "balanced_accuracy", "brier", "log_loss", "cv_folds")}),
+             r["uncertain_share"], json.dumps(r["top2"]), json.dumps(r["importances"])),
+        )
+    conn.commit()
+    conn.close()
+    return run_id
