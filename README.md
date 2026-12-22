@@ -127,6 +127,7 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 | `sobol`  | Saltelli/Sobol' ensemble → variance-based sensitivity indices with bootstrap CIs |
 | `screen` | Morris (elementary effects) screening — which inputs are worth Sobol/PRIM |
 | `boundary` | Fit the critical/non-critical decision boundary (boosted-trees classifier + interpretable logistic boundary + uncertainty band); also runs automatically at the end of `run` |
+| `layer-atlas` | Sequential layer-conditioned boundary atlas — one boundary per layer, each fit inside the prior layers' OOF uncertainty zone (see [`docs/LAYER_ATLAS.md`](docs/LAYER_ATLAS.md)) |
 | `resume` | Re-run the pending/failed scenarios of an interrupted sweep, keeping their IDs |
 | `status` | Show DB summary and latest findings |
 | `chat`   | Open AI conversation about current results |
@@ -134,6 +135,8 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 | `sme`    | Structured SME interview — brief → estimates → your answers → refined config + provenance sidecar (see [`docs/SME_INTERVIEW.md`](docs/SME_INTERVIEW.md)) |
 
 The `boundary` command also fits at the end of every `run` (opt out with `--no-boundary`), stores each fit in the `boundary_models` table, and saves a decision-surface figure next to the DB as `<db-stem>.boundary.png`. See [`docs/BOUNDARY.md`](docs/BOUNDARY.md).
+
+The `layer-atlas` command fits one boundary per layer (exits → near-exit → …), each conditioned on the scenarios the prior layers cannot call, stores them in `atlas_layers`, and writes a per-layer panel figure. See [`docs/LAYER_ATLAS.md`](docs/LAYER_ATLAS.md).
 
 ### `run` options
 
@@ -539,6 +542,7 @@ ms_harness/
 │   ├── conversation.py     Claude API via httpx, AI preamble, manual mode
 │   ├── criticality.py      Shared frozen-tau criticality definition (analyzer + boundary)
 │   ├── boundary.py         Decision-boundary discovery (boosted trees + logistic, stored in boundary_models)
+│   ├── atlas.py            Layer-conditioned boundary atlas (sequential OOF conditioning, stored in atlas_layers)
 │   └── sme_interview.py    Structured SME elicitation (harness.py sme)
 ├── docs/
 │   ├── related_work_and_gap.md
@@ -547,6 +551,7 @@ ms_harness/
 │   ├── TOOL_INTEGRATION.md         Guide to wiring up a new M&S tool (adapter contract, config, verification)
 │   ├── SME_INTERVIEW.md           Structured SME elicitation (`harness.py sme`)
 │   ├── BOUNDARY.md                Decision-boundary discovery: method, caveats, usage
+│   ├── LAYER_ATLAS.md             Layer-conditioned boundary atlas: method, config, reference run
 │   ├── case_study_sme_context_bayes_sampler.md   SME-context case study
 │   └── case_study_data/    Case-study config, scenario CSV, AI prompts, analysis script
 ├── db/
