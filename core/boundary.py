@@ -74,6 +74,22 @@ def _pivot(in_rows, out_rows, metric):
     return params, X, y_raw, valid, out_map
 
 
+def binarize_inputs(config, params, X):
+    """analysis.binary_inputs: {input: threshold}. Inputs that are really on/off
+    switches (e.g. closures, closed iff value > threshold) are replaced by 0/1
+    before any boundary/atlas fit, so the classifier does not chase noise in
+    the meaningless within-state variation. Returns (X, [binarized names])."""
+    spec = (config.get("analysis") or {}).get("binary_inputs") or {}
+    done = []
+    if spec:
+        X = X.copy()
+        for j, p in enumerate(params):
+            if p in spec:
+                X[:, j] = (X[:, j] > float(spec[p])).astype(float)
+                done.append(p)
+    return X, done
+
+
 def _labels(config, db_path, y, valid, out_map):
     """Critical labels: y >= tau, plus any run matching objective.critical_also
     (same rule as core.analyzer, so PRIM and the boundary agree)."""
@@ -197,6 +213,7 @@ def analyze_boundary(db_path, config, *, lhs_only=False, min_samples=30,
 
     scope, in_rows, out_rows = _load_matrix(db_path, lhs_only)
     params, X, y_raw, valid, out_map = _pivot(in_rows, out_rows, metric)
+    X, binarized = binarize_inputs(config, params, X)
 
     y = (100.0 - y_raw) if direction == "below" else y_raw
     if len(y) < min_samples:
@@ -217,6 +234,7 @@ def analyze_boundary(db_path, config, *, lhs_only=False, min_samples=30,
         "n_samples": int(len(y)), "n_critical": n_pos,
         "critical_also": obj.get("critical_also") or [],
         "n_forced_only": n_forced_only,
+        "binarized": binarized,
         "base_rate": float(n_pos / len(y)),
         "params": params,
         "model": model,
@@ -241,6 +259,8 @@ def boundary_for_humans(result):
     lines.append(f"Boundary fit on {result['n_samples']} scenarios "
                  f"({result['n_critical']} critical, base rate {result['base_rate']:.1%}, "
                  f"tau={result['tau']:.4g} via {result['tau_source']})")
+    if result.get("binarized"):
+        lines.append(f"  binary (0/1) inputs: {', '.join(result['binarized'])}")
     if result.get("n_forced_only"):
         lines.append(f"  + {result['n_forced_only']} critical only via critical_also rules")
     lines.append(f"  scope: {result['scope']}  |  model: {result.get('model', 'hist_gb')}"
@@ -279,6 +299,7 @@ def render_figure(db_path, config, path, *, lhs_only=False, seed=12345, model="h
     scope, in_rows, out_rows = _load_matrix(db_path, lhs_only)
     metric, direction = config["objective"]["critical_metric"], config["objective"]["critical_direction"]
     params, X, y_raw, valid, out_map = _pivot(in_rows, out_rows, metric)
+    X, _ = binarize_inputs(config, params, X)
     y = (100.0 - y_raw) if direction == "below" else y_raw
     tau, _, yb, _ = _labels(config, db_path, y, valid, out_map)
     fit = _fit(X, yb, params, seed, cv_folds=5, model_name=model)

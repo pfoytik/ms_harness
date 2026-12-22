@@ -1341,7 +1341,10 @@ def boundary(config, db, lhs_only, figure, no_save, model):
 @click.option("--band", type=(float, float), default=(0.35, 0.65), show_default=True,
               help="Uncertainty band on P(critical) defining each conditioned zone")
 @click.option("--no-save", is_flag=True, help="Do not persist layers to the atlas_layers table")
-def layer_atlas(config, db, lhs_only, figure, no_figure, band, no_save):
+@click.option("--cumulative/--separate", default=None,
+              help="Fit each layer on its own inputs plus all earlier layers' inputs (cumulative) "
+                   "or on its own inputs only (separate). Default: boundary_atlas.cumulative, else separate")
+def layer_atlas(config, db, lhs_only, figure, no_figure, band, no_save, cumulative):
     """Sequential layer-conditioned boundary atlas.
 
     Fits one boundary per layer, each inside the "uncertain" zone left by the
@@ -1360,7 +1363,8 @@ def layer_atlas(config, db, lhs_only, figure, no_figure, band, no_save):
         figure = os.path.splitext(db)[0] + ".atlas.png"
     try:
         result = atlas_mod.run_atlas(db, cfg, lhs_only=lhs_only, band=band,
-                                     save=not no_save, figure_path=(None if no_figure else figure))
+                                     save=not no_save, figure_path=(None if no_figure else figure),
+                                     cumulative=cumulative)
     except atlas_mod.AtlasError as e:
         console.print(f"[yellow]layer-atlas:[/yellow] {e}")
         sys.exit(1)
