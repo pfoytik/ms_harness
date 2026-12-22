@@ -10,6 +10,14 @@ The harness inputs are scalar knobs applied to one fixed base scenario
   <closure id>     hour-0 permanent closure toggle, one per entry in closures.json;
                    CLOSED iff value > closure_threshold
 
+  band<k>_loss     (optional; only when adapter_config.bands_file is set) fractional
+                   capacity loss in spatial band k (B1 = next to the exits ... BN = east
+                   coast; bands from evacuation/spatial_layers/cut_bands.py). Every
+                   segment of every link in the band gets Freeflow_Speed * (1 - loss);
+                   engine capacity is Freeflow_Speed x 30 x lanes, so capacity (and
+                   free-flow speed) drop by that fraction. Nominal 0 = unchanged network.
+                   Set adapter_config.closures to [] to run bands without closures.
+
   scenario         (optional; only when adapter_config.scenarios is set) which base
                    scenario to run: [0,1] is split into equal bins over the scenario
                    list sorted by baseline clearance (lightest first), so the input is
@@ -63,6 +71,19 @@ def _closure_links(adapter_config: dict) -> dict:
     if missing:
         raise ValueError(f"closures not in {adapter_config['closures_file']}: {missing}")
     return {n: [str(l) for l in allc[n]] for n in names}
+
+
+def band_layout(adapter_config: dict) -> list[str]:
+    """Band names from adapter_config.bands_file (cut_bands.py output), or []."""
+    path = adapter_config.get("bands_file")
+    if not path:
+        return []
+    with open(path) as f:
+        return list(json.load(f)["names"])
+
+
+def band_input_ids(adapter_config: dict) -> list[str]:
+    return [f"band{k + 1}_loss" for k in range(len(band_layout(adapter_config)))]
 
 
 def fleet_scenarios(adapter_config: dict) -> list[tuple[str, float]]:
@@ -128,6 +149,15 @@ def discover_inputs(adapter_config: dict) -> list[dict]:
             "description": CLOSURE_DESCRIPTIONS.get(name, f"{name} closed from hour 0")
                            + f" (applied iff value > {thr})",
         })
+    bl = adapter_config.get("band_loss_range", [0.0, 0.5])
+    for bid, bname in zip(band_input_ids(adapter_config), band_layout(adapter_config)):
+        specs.append({
+            "id": bid, "type": "float", "range": [float(bl[0]), float(bl[1])], "nominal": 0.0,
+            "description": f"Fractional capacity loss on every road in spatial band {bname} "
+                           "(bands ordered from the exits to the east coast, equal shares of "
+                           "evacuation vehicle-miles): free-flow speed and capacity x (1 - loss) "
+                           "from hour 0",
+        })
     return specs
 
 
@@ -159,6 +189,9 @@ def process(scenario: dict, adapter_config: dict) -> str:
         "background_mult": val("background_mult"),
         "closures": closed,
         "closed_links": sorted({l for n in closed for l in links[n]}),
+        "bands_file": adapter_config.get("bands_file", ""),
+        "band_loss": {bid: val(bid) for bid in band_input_ids(adapter_config)},
+        "band_speed_floor_mph": float(adapter_config.get("band_speed_floor_mph", 65.01)),
         "inputs": {k: val(k) for k in specs},
     }
     fd, path = tempfile.mkstemp(prefix="hr_evac_spec_", suffix=".json")
@@ -186,6 +219,9 @@ def describe_model(adapter_config: dict) -> dict:
             "expected-worse direction for demand and background. Each closure input is a toggle: "
             f"closed iff value > {adapter_config.get('closure_threshold', 0.75)}. Closures are hour-0 and "
             "permanent (timed closures are not supported by the engine)."
+            + (" band<k>_loss inputs degrade a whole spatial band (B1 next to the exits, last band on "
+               "the east coast where most evacuees start): capacity and free-flow speed x (1 - loss); "
+               "higher loss = worse." if band_layout(adapter_config) else "")
             + (" 'scenario' is ordinal: higher = heavier base scenario (longer baseline clearance); "
                "use added_clearance_h (clearance minus that scenario's own baseline) to compare "
                "across scenarios." if fleet_scenarios(adapter_config) else "")

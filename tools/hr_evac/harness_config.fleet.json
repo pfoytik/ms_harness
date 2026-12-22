@@ -79,6 +79,16 @@
       "higher_is_better": false
     },
     {
+      "id": "added_clearance_pct",
+      "description": "Added clearance as a percent of the chosen base scenario's own nominal baseline (100 * added_clearance_h / baseline); censored runs use the 120 h cap",
+      "type": "float",
+      "range": [
+        -100,
+        500
+      ],
+      "higher_is_better": false
+    },
+    {
       "id": "clearance_h",
       "description": "Hours until every zone is empty; censored at last simulated hour if never cleared",
       "type": "float",
@@ -200,10 +210,10 @@
     }
   ],
   "objective": {
-    "critical_metric": "added_clearance_h",
+    "critical_metric": "added_clearance_pct",
     "critical_direction": "above",
     "critical_threshold_quantile": 0.5,
-    "critical_threshold": 10.0,
+    "critical_threshold": 25.0,
     "critical_also": [
       {
         "metric": "cleared",
@@ -279,6 +289,19 @@
           "DowntownTunnel_WB"
         ]
       }
-    ]
+    ],
+    "cumulative": true
+  },
+  "analysis": {
+    "binary_inputs": {
+      "HRBT_NB": 0.75,
+      "MMMBT_NB": 0.75,
+      "DowntownTunnel_WB": 0.75,
+      "JRB": 0.75,
+      "I64_WB_Williamsburg": 0.75,
+      "US58_WB_Suffolk": 0.75,
+      "US460_WB": 0.75,
+      "US17_NB_Gloucester": 0.75
+    }
   }
 }

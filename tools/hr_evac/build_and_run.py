@@ -102,9 +102,51 @@ def write_background(src, dst, mult):
     ET.ElementTree(root).write(dst, encoding="UTF-8", xml_declaration=True)
 
 
+SEG_RE = re.compile(r"(<Segment><ID>[^<]*</ID><Link_ID>)([^<]*)(</Link_ID>.*?<Freeflow_Speed>)([^<]*)(</Freeflow_Speed>)")
+FAST_NONRAMP_MPH = 65.0  # engine MAX_SPEED_FOR_SIGNAL: non-ramp links above it get no signals
+
+
+def write_band_segments(src_dir, dst, spec):
+    """segments.xml with Freeflow_Speed x (1 - loss) on every segment of every link
+    in a degraded band. Engine capacity = Freeflow_Speed x 30 x lanes, so capacity
+    falls by the same fraction. Non-ramp segments faster than 65 mph are floored just
+    above 65 so the engine does not start treating them as signalised arterials.
+    Returns (segments scaled, segments floored)."""
+    band_of = json.load(open(spec["bands_file"]))["band_of_link"]
+    loss = {k: spec["band_loss"].get(f"band{k + 1}_loss", 0.0) for k in set(band_of.values())}
+    classes = dict(re.findall(r"<Link><ID>(\d+)</ID>.*?<Class>([^<]*)</Class>",
+                              open(os.path.join(src_dir, "links.xml")).read()))
+    floor = float(spec.get("band_speed_floor_mph", 65.01))
+    n_scaled = n_floored = 0
+
+    def fix(m):
+        nonlocal n_scaled, n_floored
+        lid = m.group(2)
+        k = band_of.get(lid)
+        f = loss.get(k, 0.0) if k is not None else 0.0
+        if f <= 0.0:
+            return m.group(0)
+        ffs = float(m.group(4))
+        new = ffs * (1.0 - f)
+        if ffs > FAST_NONRAMP_MPH and classes.get(lid) != "Ramp" and new <= FAST_NONRAMP_MPH:
+            new = floor
+            n_floored += 1
+        n_scaled += 1
+        return f"{m.group(1)}{lid}{m.group(3)}{new!r}{m.group(5)}"
+
+    txt = SEG_RE.sub(fix, open(os.path.join(src_dir, "segments.xml")).read())
+    open(dst, "w").write(txt)
+    return n_scaled, n_floored
+
+
 def build_case(spec, out):
     base = spec["base_dir"]
+    degrade = any(v > 0.0 for v in spec.get("band_loss", {}).values())
+    spec["_band_stats"] = (0, 0)
     for f in STATIC:
+        if f == "segments.xml" and degrade:
+            spec["_band_stats"] = write_band_segments(base, os.path.join(out, f), spec)
+            continue
         os.symlink(os.path.realpath(os.path.join(base, f)), os.path.join(out, f))
 
     sc_src = os.path.join(base, "scenario.xml")
@@ -246,11 +288,16 @@ def main():
             if rc in ok_rc else None
         if res is not None:
             res["demand_total"] = float(demand_total)
+            if spec.get("band_loss"):
+                res["band_segments_scaled"] = float(spec["_band_stats"][0])
+                res["band_segments_floored"] = float(spec["_band_stats"][1])
             if spec.get("baseline_h") is not None:
                 # fleet mode: compare across base scenarios on the added time
                 res["scenario_index"] = float(spec["scenario_index"])
                 res["scenario_baseline_h"] = float(spec["baseline_h"])
                 res["added_clearance_h"] = res["clearance_h"] - float(spec["baseline_h"])
+                # percent change from that scenario's own baseline
+                res["added_clearance_pct"] = 100.0 * res["added_clearance_h"] / float(spec["baseline_h"])
             rc = 0
     except Exception as e:
         res, rc = None, rc or 97
