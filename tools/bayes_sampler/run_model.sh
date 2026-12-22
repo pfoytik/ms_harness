@@ -18,6 +18,14 @@ fi
 
 mkdir -p "$OUTPUT_DIR"
 
+# Deterministic per-scenario seed derived from the input file content:
+# identical input -> identical samples (reproducible runs, safe to re-run).
+# Override by setting BAYES_SAMPLER_SEED in the environment.
+if [ -z "${BAYES_SAMPLER_SEED:-}" ]; then
+  BAYES_SAMPLER_SEED="$(sha256sum "$INPUT_JSON" | cut -c1-16)"
+  export BAYES_SAMPLER_SEED
+fi
+
 SAMPLES_OUT="$OUTPUT_DIR/samples_${SCENARIO_ID}.json"
 SUMMARY_OUT="$OUTPUT_DIR/summary_${SCENARIO_ID}.json"
 

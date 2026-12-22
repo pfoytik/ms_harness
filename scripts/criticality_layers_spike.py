@@ -15,7 +15,7 @@ FEATS = [str(i) for i in range(1, 35) if i != 32]
 TAU, SEV = 25.0, 10.0
 
 def load(seed):
-    d = np.load(f'results_prim_band_seed{seed}.npz')
+    d = np.load(f'results/results_prim_band_seed{seed}.npz')
     X = np.array([d[n] for n in FEATS]).T
     res = d['res']
     return X, res

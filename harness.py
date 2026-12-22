@@ -34,6 +34,8 @@ from rich.text import Text
 sys.path.insert(0, str(Path(__file__).parent))
 
 from core import store, planner, runner, analyzer
+from core import boundary as boundary_mod
+from core import atlas as atlas_mod
 from core import findings as findings_mod
 from core import sobol as sobol_mod
 from core import morris as morris_mod
@@ -336,6 +338,27 @@ def _finish_campaign_sweep(cfg: dict, db: str, sweep_id: int, sweep_num: int, sw
     return box
 
 
+
+def _emit_boundary(cfg, db):
+    """Best-effort boundary fit at the end of a campaign. Never breaks the run."""
+    try:
+        result = boundary_mod.analyze_boundary(db, cfg)
+    except boundary_mod.BoundaryError as e:
+        console.print(f"[yellow]Boundary analysis skipped:[/yellow] {e}")
+        return
+    except Exception as e:  # keep the campaign alive no matter what
+        console.print(f"[yellow]Boundary analysis failed (campaign unaffected):[/yellow] {e}")
+        return
+    console.print("\n[bold]Decision boundary[/bold]  [dim](critical vs non-critical)[/dim]")
+    console.print(boundary_mod.boundary_for_humans(result))
+    try:
+        fig_path = Path(db).with_name(Path(db).stem + ".boundary.png")
+        boundary_mod.render_figure(db, cfg, str(fig_path))
+        console.print(f"[dim]boundary figure → {fig_path}[/dim]")
+    except Exception as e:
+        console.print(f"[yellow]Boundary figure skipped:[/yellow] {e}")
+
+
 @cli.command()
 @click.option("--config", required=True, help="Path to harness_config.json")
 @click.option("--db",     required=True, help="SQLite samples DB; a bare filename is stored in db/ (created if absent)")
@@ -350,7 +373,9 @@ def _finish_campaign_sweep(cfg: dict, db: str, sweep_id: int, sweep_num: int, sw
               help="Parallel scenario workers (default: min(16, cpu_count)). 1 = sequential.")
 @click.option("--timeout", default=120, show_default=True,
               help="Per-scenario wall-clock limit in seconds.")
-def run(config, db, sweeps, no_ai, yes, resume_campaign, workers, timeout):
+@click.option("--no-boundary", is_flag=True,
+              help="Skip the decision-boundary analysis that runs at the end of the campaign.")
+def run(config, db, sweeps, no_ai, yes, resume_campaign, workers, timeout, no_boundary):
     """Run a sweep campaign: LHS → analyze → targeted follow-up loop."""
     db = _resolve_db(db)
     console.print(BANNER)
@@ -473,6 +498,9 @@ def run(config, db, sweeps, no_ai, yes, resume_campaign, workers, timeout):
             console.print()
             if not yes and not Confirm.ask("Continue to next sweep?", default=True):
                 break
+
+    if not no_boundary:
+        _emit_boundary(cfg, db)
 
     console.print("\n[bold green]Campaign complete.[/bold green]  "
                   f"Results stored in [cyan]{db}[/cyan]")
@@ -619,7 +647,11 @@ def screen(config, db, trajectories, levels, bootstrap, seed, analyze_only, work
               help="Parallel scenario workers (default: min(16, cpu_count)). 1 = sequential.")
 @click.option("--timeout", default=120, show_default=True,
               help="Per-scenario wall-clock limit in seconds.")
-def sobol(config, db, n_base, bootstrap, seed, analyze_only, workers, timeout):
+@click.option("--noise-metric", default=None,
+              help="Outputs metric holding per-scenario inner-Monte-Carlo noise variance. "
+                   "Defaults to objective.noise_metric from the config, if set. "
+                   "Enables Jansen de-biasing of ST and the Var(Y) used in the indices.")
+def sobol(config, db, n_base, bootstrap, seed, analyze_only, workers, timeout, noise_metric):
     """Run a Saltelli/Sobol' ensemble and report variance-based sensitivity indices.
 
     Sobol' indices are distribution-dependent: they describe the input ensemble
@@ -631,6 +663,7 @@ def sobol(config, db, n_base, bootstrap, seed, analyze_only, workers, timeout):
     cfg = _load_config(config)
     store.init_db(db)
     metric = cfg["objective"]["critical_metric"]
+    noise_metric = noise_metric or (cfg.get("objective") or {}).get("noise_metric")
 
     if analyze_only:
         sweep_id = store.latest_sweep_of_type(db, "sobol")
@@ -664,10 +697,17 @@ def sobol(config, db, n_base, bootstrap, seed, analyze_only, workers, timeout):
                           "Fix the failures, then re-run with --analyze-only.[/yellow]")
             sys.exit(1)
 
-    report = sobol_mod.analyze_sweep(db, sweep_id, metric, bootstrap=bootstrap, seed=12345)
+    report = sobol_mod.analyze_sweep(db, sweep_id, metric, bootstrap=bootstrap, seed=12345,
+                                     noise_metric=noise_metric)
     if "error" in report:
         console.print(f"[red]{report['error']}[/red]")
         sys.exit(1)
+    if report.get("noise_corrected"):
+        console.print(f"[dim]Noise-corrected indices (mean inner MC variance "
+                      f"{report['noise_var_mean']:.4g}); ST inner-MC bias removed.[/dim]")
+    else:
+        console.print("[yellow]Noise metric not available — ST estimates will be biased up; "
+                      "treat ST CIs as optimistic.[/yellow]")
     _print_sobol(report)
     store.save_finding(db, sweep_id, report)
     console.print("\n[dim]Finding saved. Note: Sobol' indices describe THIS ensemble "
@@ -808,8 +848,10 @@ def resume(config, db, sweep_id, include_failed, dry_run, no_analyze, bootstrap,
         _print_morris(report)
         store.save_finding(db, sweep_id, report)
     elif sweep["sweep_type"] == "sobol":
+        noise_metric = (cfg.get("objective") or {}).get("noise_metric")
         report = sobol_mod.analyze_sweep(db, sweep_id, notes.get("metric", metric),
-                                         bootstrap=bootstrap, seed=12345)
+                                         bootstrap=bootstrap, seed=12345,
+                                         noise_metric=noise_metric)
         if "error" in report:
             console.print(f"[red]{report['error']}[/red]"); sys.exit(1)
         _print_sobol(report)
@@ -1191,6 +1233,30 @@ def explore(config, db, rounds, per_round, patience, max_scenarios, seed, lambda
 
 
 @cli.command()
+@click.option("--config", required=True, help="Path to harness_config.json")
+@click.option("--notes", "notes_file", type=click.Path(exists=True), default=None,
+              help="Extra context file (e.g. campaign notes) to seed the model brief")
+@click.option("--check", "check_only", is_flag=True,
+              help="Report SME field status and provenance, then exit (no AI, no prompts)")
+@click.option("--brief", "brief_only", is_flag=True,
+              help="Print the model brief and exit (no AI, no prompts)")
+@click.option("--no-estimates", is_flag=True,
+              help="Ask the questions without AI-proposed answers")
+@click.option("--replay", type=click.Path(exists=True), default=None,
+              help="Replay a scripted transcript (JSON list of {role: human|ai, response})")
+@click.option("--profile", "profile_path", default=None,
+              help="Sidecar output path (default: <config> with .sme_profile.json suffix)")
+@click.option("--no-backup", is_flag=True, help="Do not back up the config before writing")
+def sme(config, notes_file, check_only, brief_only, no_estimates, replay, profile_path, no_backup):
+    """Structured SME interview: brief -> estimates -> your answers -> refined -> sidecar."""
+    from core import sme_interview
+    sys.exit(sme_interview.run_sme_interview(
+        config, notes_file=notes_file, check=check_only, brief_only=brief_only,
+        no_estimates=no_estimates, replay=replay, profile_path=profile_path,
+        backup=not no_backup))
+
+
+@cli.command()
 @click.option("--output", default="harness_config.json",
               help="Output path for generated config")
 def new(output):
@@ -1219,6 +1285,90 @@ def new(output):
                     json.dump(cfg, f, indent=2)
                 console.print(f"[green]✓ Saved to {output}[/green]")
             break
+
+
+
+
+@cli.command()
+@click.option("--config", required=True, help="Path to harness_config.json")
+@click.option("--db",     required=True, help="SQLite samples DB; a bare filename is looked up in db/")
+@click.option("--lhs-only", is_flag=True,
+              help="Fit on the first LHS sweep only (unbiased; default uses all sweeps, where targeted follow-ups oversample criticals)")
+@click.option("--figure", default=None, type=click.Path(dir_okay=False, writable=True),
+              help="Write a PNG figure of the fitted boundary to this path (needs matplotlib)")
+@click.option("--model", type=click.Choice(["hist_gb", "rf"]),
+              default="hist_gb", show_default=True,
+              help="Classifier for the boundary: gradient boosting (default) or forests")
+@click.option("--no-save", is_flag=True, help="Do not persist the fit to the boundary_models table")
+def boundary(config, db, lhs_only, figure, no_save, model):
+    """Fit and report the critical/non-critical decision boundary.
+
+    Fits class-weighted random forests (importance + honest stratified-CV
+    metrics) and a logistic boundary with pairwise interactions on the dominant
+    inputs, against the same frozen tau the rest of the harness uses. Stored in
+    the DB (boundary_models) unless --no-save.
+    """
+    db = _resolve_db(db)
+    console.print(BANNER)
+    cfg = _load_config(config)
+    if not os.path.exists(db):
+        console.print("[red]DB not found.[/red] Run 'harness.py run' first.")
+        sys.exit(1)
+    store.init_db(db)
+    try:
+        result = boundary_mod.analyze_boundary(db, cfg, lhs_only=lhs_only, save=not no_save, model=model)
+    except boundary_mod.BoundaryError as e:
+        console.print(f"[yellow]boundary:[/yellow] {e}")
+        sys.exit(1)
+    console.print(boundary_mod.boundary_for_humans(result))
+    if not no_save:
+        console.print(f"\n[dim]stored in boundary_models (row {result.get('boundary_id')})[/dim]")
+    if figure:
+        try:
+            boundary_mod.render_figure(db, cfg, figure, lhs_only=lhs_only, model=model)
+            console.print(f"[green]figure[/green] → {figure}")
+        except boundary_mod.BoundaryError as e:
+            console.print(f"[yellow]figure skipped:[/yellow] {e}")
+
+
+@cli.command("layer-atlas")
+@click.option("--config", required=True, help="Path to harness_config.json")
+@click.option("--db",     required=True, help="SQLite samples DB; a bare filename is looked up in db/")
+@click.option("--lhs-only", is_flag=True, help="Restrict to the first LHS sweep")
+@click.option("--figure", default=None, type=click.Path(dir_okay=False, writable=True),
+              help="Write the atlas figure to this path (default: <db>.atlas.png next to the DB)")
+@click.option("--no-figure", is_flag=True, help="Skip figure generation")
+@click.option("--band", type=(float, float), default=(0.35, 0.65), show_default=True,
+              help="Uncertainty band on P(critical) defining each conditioned zone")
+@click.option("--no-save", is_flag=True, help="Do not persist layers to the atlas_layers table")
+def layer_atlas(config, db, lhs_only, figure, no_figure, band, no_save):
+    """Sequential layer-conditioned boundary atlas.
+
+    Fits one boundary per layer, each inside the "uncertain" zone left by the
+    previous layers (OOF band on P(critical)), and prints a per-layer report.
+    Layers come from boundary_atlas.layers in the config, or from topological
+    depth strata of the network (sinks first) when not configured.
+    """
+    db = _resolve_db(db)
+    console.print(BANNER)
+    cfg = _load_config(config)
+    if not os.path.exists(db):
+        console.print("[red]DB not found.[/red] Run 'harness.py run' first.")
+        sys.exit(1)
+    store.init_db(db)
+    if figure is None and not no_figure:
+        figure = os.path.splitext(db)[0] + ".atlas.png"
+    try:
+        result = atlas_mod.run_atlas(db, cfg, lhs_only=lhs_only, band=band,
+                                     save=not no_save, figure_path=(None if no_figure else figure))
+    except atlas_mod.AtlasError as e:
+        console.print(f"[yellow]layer-atlas:[/yellow] {e}")
+        sys.exit(1)
+    console.print(atlas_mod.atlas_for_humans(result))
+    if not no_save:
+        console.print(f"\n[dim]stored {len(result['layers'])} layer rows in atlas_layers (run {result.get('run_id')})[/dim]")
+    if result.get("figure"):
+        console.print(f"[green]figure[/green] -> {result['figure']}")
 
 
 if __name__ == "__main__":

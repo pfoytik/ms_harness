@@ -282,6 +282,49 @@ def save_finding(db_path: str, sweep_id: int, report: dict) -> int:
     return fid
 
 
+# ── Boundary models ───────────────────────────────────────────────────────────
+
+def save_boundary_model(db_path: str, record: dict) -> int:
+    conn = _connect(db_path)
+    cur = conn.execute(
+        """INSERT INTO boundary_models
+           (created_at, scope, metric, direction, tau, tau_source,
+            n_samples, n_critical, base_rate,
+            metrics_json, importances_json, terms_json, params_json, config_json)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (_now(), record["scope"], record["metric"], record["direction"],
+         record["tau"], record["tau_source"], record["n_samples"],
+         record["n_critical"], record["base_rate"],
+         json.dumps({"model": record.get("model"), "metrics": record["model_metrics"],
+                    "lr": record["lr_metrics"]}),
+         json.dumps(record["importances"]),
+         json.dumps({"coefficients": record["lr_coefficients"],
+                     "intercept": record["lr_intercept"],
+                     "active_inputs": record["active_inputs"]}),
+         json.dumps(record["params"]),
+         json.dumps({"lhs_only": record.get("lhs_only"), "seed": record.get("seed"),
+                     "model": record.get("model")})),
+    )
+    bid = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return bid
+
+
+def latest_boundary_model(db_path: str) -> dict | None:
+    conn = _connect(db_path)
+    row = conn.execute(
+        "SELECT * FROM boundary_models ORDER BY boundary_id DESC LIMIT 1"
+    ).fetchone()
+    conn.close()
+    if not row:
+        return None
+    d = dict(row)
+    for key in ("metrics_json", "importances_json", "terms_json", "params_json", "config_json"):
+        d[key[:-5]] = json.loads(d.pop(key))
+    return d
+
+
 def save_ai_output(db_path: str, sweep_id: int, kind: str, content: str) -> int:
     conn = _connect(db_path)
     cur = conn.execute(
@@ -329,3 +372,30 @@ def latest_sweep_of_type(db_path: str, sweep_type: str):
     ).fetchone()
     conn.close()
     return row[0] if row else None
+
+
+def save_atlas_run(db_path: str, result: dict) -> str:
+    """Persist one layer-atlas run; returns the shared run_id."""
+    import uuid
+    run_id = uuid.uuid4().hex[:12]
+    conn = _connect(db_path)
+    for r in result["layers"]:
+        conn.execute(
+            """INSERT INTO atlas_layers
+               (run_id, created_at, scope, metric, direction, tau, tau_source,
+                band_lo, band_hi, lhs_only, seed,
+                layer_index, name, members_json, n, n_critical, base_rate,
+                metrics_json, uncertain_share, top2_json, importances_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (run_id, _now(), result["scope"], result["metric"], result["direction"],
+             result["tau"], result["tau_source"], result["band"][0], result["band"][1],
+             int(result.get("lhs_only", False)), result.get("seed", 12345),
+             r["layer_index"], r["name"], json.dumps(r["members"]),
+             r["n"], r["n_critical"], r["base_rate"],
+             json.dumps({k: r[k] for k in
+                         ("roc_auc", "pr_auc", "balanced_accuracy", "brier", "log_loss", "cv_folds")}),
+             r["uncertain_share"], json.dumps(r["top2"]), json.dumps(r["importances"])),
+        )
+    conn.commit()
+    conn.close()
+    return run_id

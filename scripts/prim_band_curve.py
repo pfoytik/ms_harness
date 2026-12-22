@@ -13,7 +13,7 @@ from core.analyzer import _prim
 ALL = ['1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34']
 
 for seed in (777, 424242):
-    d = np.load(f'results_prim_band_seed{seed}.npz')
+    d = np.load(f'results/results_prim_band_seed{seed}.npz')
     res = d['res']
     crit = res <= 25.0
     y = 100.0 - res

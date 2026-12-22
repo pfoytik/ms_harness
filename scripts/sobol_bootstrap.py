@@ -101,6 +101,6 @@ for i,g in enumerate(names2):
     print(f"  {g:>16} S1={S[i]:+.3f} [{res[g]['S1_lo']:+.3f},{res[g]['S1_hi']:+.3f}]  ST={ST[i]:.3f} [{res[g]['ST_lo']:.3f},{res[g]['ST_hi']:.3f}]", flush=True)
 out['unconditioned'] = res
 
-with open('results_sobol_bootstrap.json','w') as f:
+with open('results/results_sobol_bootstrap.json','w') as f:
     json.dump(out, f, indent=2)
-print('saved results_sobol_bootstrap.json')
+print('saved results/results_sobol_bootstrap.json')

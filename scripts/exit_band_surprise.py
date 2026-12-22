@@ -50,7 +50,7 @@ for o in order2:
     i = crit[o]
     print(f'  res={res[i]:5.1f} exits=({scen[i]["33"]:.2f},{scen[i]["34"]:.2f}) midA=({scen[i]["10"]:+.2f},{scen[i]["11"]:+.2f},{scen[i]["12"]:+.2f},{scen[i]["13"]:+.2f}) midB_mean={midB_mean[i]:+.2f}')
 
-np.savez('results_exit_band_surprise.npz', res=res,
+np.savez('results/results_exit_band_surprise.npz', res=res,
          exit33=np.array([s['33'] for s in scen]), exit34=np.array([s['34'] for s in scen]),
          midA_mean=midA_mean, midB_mean=midB_mean, near_mean=near_mean)
-print('\nsaved results_exit_band_surprise.npz')
+print('\nsaved results/results_exit_band_surprise.npz')

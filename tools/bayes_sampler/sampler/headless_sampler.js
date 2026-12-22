@@ -6,6 +6,27 @@ process.argv.forEach(function (val, index, array) {
 	programArgs.push(val);
 });
 const { readFileSync } = require('fs');
+
+// Deterministic seeding (optional): when BAYES_SAMPLER_SEED is set (any string),
+// replace Math.random with a seeded PRNG (mulberry32 keyed by a cyrb-style hash of the
+// seed string) so identical inputs + seed reproduce identical samples exactly.
+if (process.env.BAYES_SAMPLER_SEED) {
+	var seedStr = String(process.env.BAYES_SAMPLER_SEED);
+	var hash = 2166136261 >>> 0;
+	for (var si = 0; si < seedStr.length; si++) {
+		hash ^= seedStr.charCodeAt(si);
+		hash = Math.imul(hash, 16777619) >>> 0;
+	}
+	var state = hash >>> 0;
+	Math.random = function() {
+		state |= 0; state = (state + 0x6D2B79F5) | 0;
+		var t = Math.imul(state ^ (state >>> 15), 1 | state);
+		t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+	console.error("[sampler] deterministic seed active");
+}
+
 const { writeFileSync } = require('fs');
 
 var headlessFilepath = programArgs[2]; // attack network json filepath
@@ -259,6 +280,7 @@ if (!isMitreAttackGroupDir)
 	systemResilienceComputation = 100.00 - systemResilienceComputation;
 	
 	headlessSummary["Overall System Resilience"] = systemResilienceComputation;
+	headlessSummary["Samples"] = parseInt(headlessNumberOfSamples, 10);
 	headlessSummaryJSON = JSON.stringify(headlessSummary);
 	var outfsSummary = require('fs');
 	try {
@@ -443,6 +465,7 @@ if (isMitreAttackGroupDir)
 		systemResilienceComputation = systemResilienceComputation * 100;
 		systemResilienceComputation = 100.00 - systemResilienceComputation;
 		headlessSummary["Overall System Resilience"] = systemResilienceComputation;
+		headlessSummary["Samples"] = parseInt(headlessNumberOfSamples, 10);
 		
 		headlessSummaryJSON = JSON.stringify({[attack_group_id]: headlessSummary});
 		var outfsSummary = require('fs');

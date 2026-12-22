@@ -61,39 +61,70 @@ def saltelli_matrices(input_specs: list[dict], n_base: int, seed: int | None = N
 
 # ── Estimators ────────────────────────────────────────────────────────────────
 
-def _estimators(fA, fB, fAB):
-    """Saltelli (2010) first-order and Jansen total-order indices."""
-    var = np.var(np.concatenate([fA, fB]), ddof=1)
-    if var <= 0:
-        return 0.0, 0.0
-    s1 = float(np.mean(fB * (fAB - fA)) / var)
-    st = float(0.5 * np.mean((fA - fAB) ** 2) / var)
+def _estimators(fA, fB, fAB, noiseA=None, noiseB=None, noiseAB=None):
+    """Saltelli (2010) first-order and Jansen total-order indices.
+
+    If per-scenario simulator noise variances are given (noiseA/noiseB/noiseAB,
+    arrays of the same length as fA/fB/fAB — Var of the inner Monte Carlo
+    estimate, in the same units squared), the indices are bias-corrected:
+
+      * Var_true = Var_obs - mean(noise)
+      * S1 keeps its (unbiased) cross term but divides by Var_true
+      * ST subtracts 2*mean(noiseA, noiseAB) from E[(fA-fAB)^2]
+    """
+    var_obs = np.var(np.concatenate([fA, fB]), ddof=1)
+    if noiseA is None and noiseB is None and noiseAB is None:
+        if var_obs <= 0:
+            return 0.0, 0.0
+        s1 = float(np.mean(fB * (fAB - fA)) / var_obs)
+        st = float(0.5 * np.mean((fA - fAB) ** 2) / var_obs)
+        return s1, st
+    noise_ab = np.concatenate([noiseA, noiseB]) if noiseA is not None else np.zeros(0)
+    var_true = var_obs - (float(noise_ab.mean()) if noise_ab.size else 0.0)
+    var_true = max(var_true, 1e-12)
+    s1 = float(np.mean(fB * (fAB - fA)) / var_true)
+    noise_pair = (float(noiseA.mean()) + float(noiseAB.mean())) if noiseA is not None else 0.0
+    st = float((np.mean((fA - fAB) ** 2) - noise_pair) / (2 * var_true))
     return s1, st
 
 
-def compute_indices(fA, fB, fABs, bootstrap: int = 1000, seed: int = 12345):
+def compute_indices(fA, fB, fABs, bootstrap: int = 1000, seed: int = 12345,
+                    noiseA=None, noiseB=None, noiseABs=None):
     """Indices + bootstrap CIs.
 
     fA, fB : (N,) arrays; fABs : (D, N) array with one AB matrix per param.
-    Returns list of dicts: {index, s1, s1_lo, s1_hi, st, st_lo, st_hi}.
+    noiseA/noiseB/noiseABs : optional per-scenario inner-Monte-Carlo noise
+    variances (same units as the squared metric). noiseABs is (D, N) aligned
+    with fABs. When provided, indices and CIs are noise-corrected.
+    Returns (list of dicts, var_estimate).
     """
     fA = np.asarray(fA, dtype=float)
     fB = np.asarray(fB, dtype=float)
     fABs = np.asarray(fABs, dtype=float)
+    if noiseA is not None:
+        noiseA = np.asarray(noiseA, dtype=float)
+        noiseB = np.asarray(noiseB, dtype=float)
+        noiseABs = np.asarray(noiseABs, dtype=float)
     D = fABs.shape[0]
     N = len(fA)
 
     s1 = np.zeros(D); st = np.zeros(D)
     for i in range(D):
-        s1[i], st[i] = _estimators(fA, fB, fABs[i])
+        s1[i], st[i] = _estimators(fA, fB, fABs[i],
+                                   None if noiseA is None else noiseA,
+                                   None if noiseB is None else noiseB,
+                                   None if noiseABs is None else noiseABs[i])
 
     boot = np.empty((bootstrap, D, 2))
     rng = np.random.default_rng(seed)
     for b in range(bootstrap):
         idx = rng.integers(0, N, N)
         a, bb = fA[idx], fB[idx]
+        na = noiseA[idx] if noiseA is not None else None
+        nb = noiseB[idx] if noiseB is not None else None
         for i in range(D):
-            boot[b, i, 0], boot[b, i, 1] = _estimators(a, bb, fABs[i][idx])
+            nab = noiseABs[i][idx] if noiseABs is not None else None
+            boot[b, i, 0], boot[b, i, 1] = _estimators(a, bb, fABs[i][idx], na, nb, nab)
 
     out = []
     for i in range(D):
@@ -131,8 +162,14 @@ def _load_metric(db_path: str, scenario_ids: list[int], metric: str) -> dict:
 
 
 def analyze_sweep(db_path: str, sweep_id: int, metric: str,
-                  bootstrap: int = 1000, seed: int = 12345) -> dict:
-    """Compute Sobol' indices for a completed 'sobol' sweep."""
+                  bootstrap: int = 1000, seed: int = 12345,
+                  noise_metric: str | None = None) -> dict:
+    """Compute Sobol' indices for a completed 'sobol' sweep.
+
+    noise_metric: name of an outputs metric holding the per-scenario inner
+    Monte-Carlo noise variance (same units, squared). If present, indices are
+    noise-corrected (Jansen de-biasing); else indices are raw and ST is
+    expected to be biased upward by ~mean(noise)/Var(Y)."""
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     row = conn.execute(
@@ -171,6 +208,18 @@ def analyze_sweep(db_path: str, sweep_id: int, metric: str,
         return {"error": f"Sweep has {len(y)} complete scenarios; expected {expected} "
                          f"(n_base={n_base}, D={D}). Incomplete sweep?"}
 
+    noise = None
+    if noise_metric:
+        nv = _load_metric(db_path, ids, noise_metric)
+        missing_n = [sid for sid in ids if sid not in nv]
+        if missing_n:
+            print(f"[sobol] warning: noise metric '{noise_metric}' missing for "
+                  f"{len(missing_n)} scenarios; ST left uncorrected")
+        else:
+            nz = np.array([nv[sid] for sid in ids], dtype=float)
+            noise = (nz[:n_base], nz[n_base:2 * n_base],
+                     np.array([nz[(2 + i) * n_base:(3 + i) * n_base] for i in range(D)]))
+
     fA = y[:n_base]
     fB = y[n_base:2 * n_base]
     fABs = np.array([y[(2 + i) * n_base:(3 + i) * n_base] for i in range(D)])
@@ -184,7 +233,15 @@ def analyze_sweep(db_path: str, sweep_id: int, metric: str,
         names = [str(i) for i in range(D)]
     conn.close()
 
-    indices, var_y = compute_indices(fA, fB, fABs, bootstrap=bootstrap, seed=seed)
+    if noise is not None:
+        indices, var_y = compute_indices(fA, fB, fABs, bootstrap=bootstrap, seed=seed,
+                                         noiseA=noise[0], noiseB=noise[1], noiseABs=noise[2])
+        noise_corrected = True
+        noise_var_mean = float(np.mean(np.concatenate([noise[0], noise[1], noise[2].ravel()])))
+    else:
+        indices, var_y = compute_indices(fA, fB, fABs, bootstrap=bootstrap, seed=seed)
+        noise_corrected = False
+        noise_var_mean = None
     for i, d in enumerate(indices):
         d["parameter"] = names[i]
     indices.sort(key=lambda d: -d["st"])
@@ -195,6 +252,8 @@ def analyze_sweep(db_path: str, sweep_id: int, metric: str,
         "D": D,
         "n_total": len(y),
         "var_output": var_y,
+        "noise_corrected": noise_corrected,
+        "noise_var_mean": noise_var_mean,
         "bootstrap": bootstrap,
         "indices": indices,
     }

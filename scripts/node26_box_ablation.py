@@ -36,7 +36,7 @@ def eval_box(constraints, X, feats, crit):
     return crit[m].mean(), crit[m].sum() / crit.sum(), int(m.sum())
 
 for seed in (777, 424242):
-    d = np.load(f'results_prim_band_seed{seed}.npz')
+    d = np.load(f'results/results_prim_band_seed{seed}.npz')
     res = d['res']; crit = res <= 25.0
     feats = [n for n in ALL if n != '32']
     X = np.array([d[n] for n in feats]).T

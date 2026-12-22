@@ -11,7 +11,7 @@ import networkx as nx
 import numpy as np
 from scipy.stats import chi2_contingency
 
-from .store import load_sweep_data, load_all_data, first_lhs_sweep_id
+from .store import load_sweep_data, load_all_data
 
 
 # ── Element potentials ────────────────────────────────────────────────────────
@@ -396,30 +396,11 @@ def analyze(sweep_id: int, db_path: str, config: dict,
         for sid in valid
     ])
 
-    # Critical label. tau is on the internal "higher = worse" scale y.
-    # It is frozen so targeted (deliberately biased) sweeps can't move it:
-    #   1. objective.critical_threshold (metric units), if set
-    #   2. else the tau_q quantile of the first completed LHS sweep
-    #   3. else (no LHS sweep yet) the quantile of the data being analyzed
-    explicit = config["objective"].get("critical_threshold")
-    if explicit is not None:
-        tau = (100.0 - float(explicit)) if direction == "below" else float(explicit)
-        tau_source = "config critical_threshold"
-    else:
-        base_id = first_lhs_sweep_id(db_path)
-        base_y  = None
-        if base_id is not None:
-            _, base_out = load_sweep_data(db_path, base_id)
-            vals = [r["value"] for r in base_out if r["metric"] == metric]
-            if vals:
-                base_raw = np.array(vals)
-                base_y   = (100.0 - base_raw) if direction == "below" else base_raw
-        if base_y is not None:
-            tau = float(np.quantile(base_y, tau_q))
-            tau_source = f"q{tau_q:g} of initial LHS sweep {base_id}"
-        else:
-            tau = float(np.quantile(y, tau_q))
-            tau_source = f"q{tau_q:g} of analyzed data"
+    # Critical label. tau is on the internal "higher = worse" scale y and is
+    # frozen against targeted-sweep drift — see core/criticality.py (shared with
+    # the boundary discovery analyzer so both agree on who is critical).
+    from core.criticality import resolve_tau
+    tau, tau_source = resolve_tau(config, db_path, y)
     tau_raw       = (100.0 - tau) if direction == "below" else tau
     # objective.critical_also: runs matching a rule are critical regardless of
     # the metric; their y is lifted to tau so Z/PRIM treat them as critical too.

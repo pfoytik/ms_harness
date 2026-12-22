@@ -70,7 +70,7 @@ Node 32 free vs clamped at s=0.5: adds ST ≈ 0.15, S1 ≈ 0.06 — real but sec
 ## Artifacts
 
 - `scripts/bnbn_sim.py` (validated numpy port), `scripts/exit_band_study.py` (scan), `scripts/exit_band_attribution.py` (Sobol), `scripts/exit_band_surprise.py` (band census), `scripts/midA_attribution.py` (per-node)
-- Results: `results_exit_band_scan.json`, `results_exit_band_sobol.json`, `results_exit_band_surprise.npz`
+- Results: `results/results_exit_band_scan.json`, `results/results_exit_band_sobol.json`, `results/results_exit_band_surprise.npz`
 
 ## 6. Replication (second seed, 2026-11-30)
 
@@ -97,7 +97,7 @@ All four stages re-run with independent RNG seeds (scan/attribution seed 777001/
 
 ## 7. Bootstrap confidence intervals (2026-11-30, N=8192/scenario-block, 1000 resamples, M=1500 walkers)
 
-Script: `scripts/sobol_bootstrap.py`; raw results: `results_sobol_bootstrap.json`.
+Script: `scripts/sobol_bootstrap.py`; raw results: `results/results_sobol_bootstrap.json`.
 
 | Condition | group | S1 [95% CI] | ST [95% CI] |
 |---|---|---|---|
