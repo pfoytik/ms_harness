@@ -203,7 +203,7 @@
     "critical_metric": "added_clearance_h",
     "critical_direction": "above",
     "critical_threshold_quantile": 0.5,
-    "critical_threshold": null,
+    "critical_threshold": 10.0,
     "critical_also": [
       {
         "metric": "cleared",
@@ -215,9 +215,11 @@
     "element_potential": "sme",
     "sme_expected_drivers": {
       "HRBT_NB": 1.0,
+      "MMMBT_NB": 1.0,
       "scenario": 0.6,
-      "demand_scale": 0.5,
-      "MMMBT_NB": 0.4
+      "US58_WB_Suffolk": 0.5,
+      "I64_WB_Williamsburg": 0.5,
+      "demand_scale": 0.5
     },
     "sme_context": "Metric is added clearance over each base scenario's own nominal baseline. Single hour-0 closures (8 h curve) added, in hours: ES-27: HRBT 5.2, I-64 WB 1.9, US-17 2.0, US-58 1.6, MMMBT 1.0, AllCrossings 11.1. ES-22: HRBT 7.8, US-58 2.6, MMMBT 2.2, I-64 WB 1.4, AllCrossings 17.8. ES-06 (lane reversal): I-64 WB 5.3, US-17 4.3, HRBT 2.4, US-58 2.3, AllCrossings 8.4. ES-05: HRBT 6.2, US-17 5.2, I-64 WB 4.2, US-58 4.0, AllCrossings 23.6. ES-48 (lane reversal): I-64 WB 6.8, US-17 4.4, US-58 4.2, HRBT 4.1, AllCrossings 16.7. ES-52: HRBT 10.1, US-17 9.5, US-58 8.8, I-64 WB 8.4, MMMBT 5.0; AllCrossings never cleared (censored at 120 h). US-460 and the Downtown Tunnel added under 1.6 h everywhere. ES-22 factorial (demand 1.0): HRBT +7.8, then MMMBT +11.6, then US-58 west +6.9 h (50.6 h total); HRBT x MMMBT interaction +5.9 h. Response curve 2 vs 24 h changes clearance by +5 h on ES-27, +3.8 on ES-22, and under 2 h on the heavier scenarios (ES-52 flat). Clearance jitters about +/-1 h. Runtimes range from about 1.5 h (ES-27) to 5+ h (ES-52) at 24 engines."
   },
@@ -242,5 +244,41 @@
       ]
     ]
   },
-  "_comment": "Template: copy to harness_config.fleet.local.json (git-ignored) and set the /path/to/ entries. Fleet mode: the 'scenario' input picks one of adapter_config.scenarios (ordinal by scenario_baselines_h); critical metric is added_clearance_h. Use its own DB (see launch.sh fleet-*)."
+  "_comment": "Template: copy to harness_config.fleet.local.json (git-ignored) and set the /path/to/ entries. Fleet mode: the 'scenario' input picks one of adapter_config.scenarios (ordinal by scenario_baselines_h); critical metric is added_clearance_h. Use its own DB (see launch.sh fleet-*).",
+  "boundary_atlas": {
+    "layers": [
+      {
+        "name": "situation",
+        "inputs": [
+          "scenario",
+          "demand_scale",
+          "background_mult",
+          "response_hours"
+        ]
+      },
+      {
+        "name": "I64_exit",
+        "inputs": [
+          "I64_WB_Williamsburg"
+        ]
+      },
+      {
+        "name": "other_exits",
+        "inputs": [
+          "US58_WB_Suffolk",
+          "US460_WB",
+          "US17_NB_Gloucester"
+        ]
+      },
+      {
+        "name": "crossings",
+        "inputs": [
+          "HRBT_NB",
+          "MMMBT_NB",
+          "JRB",
+          "DowntownTunnel_WB"
+        ]
+      }
+    ]
+  }
 }
