@@ -99,23 +99,10 @@ def _compute_potentials(potential_type: str, node_ids: list[str],
 
 # ── Extra critical rules (e.g. censored runs) ─────────────────────────────────
 
-_OPS = {"<": np.less, "<=": np.less_equal, ">": np.greater,
-        ">=": np.greater_equal, "==": np.equal, "!=": np.not_equal}
-
-
 def _critical_also_mask(config: dict, valid: list, out_map: dict) -> tuple[np.ndarray, list]:
-    """objective.critical_also: list of {"metric", "op", "value"} rules. A run
-    matching any rule is critical whatever its critical_metric value (e.g. a
-    run that hit the engine cap: {"metric": "cleared", "op": "<", "value": 0.5}).
-    A run missing the rule's metric does not match it."""
-    rules = config["objective"].get("critical_also") or []
-    mask = np.zeros(len(valid), dtype=bool)
-    for r in rules:
-        op = _OPS[r.get("op", "==")]
-        vals = np.array([out_map[sid].get(r["metric"], np.nan) for sid in valid], dtype=float)
-        with np.errstate(invalid="ignore"):
-            mask |= ~np.isnan(vals) & op(vals, float(r["value"]))
-    return mask, rules
+    """See core.criticality.critical_also_mask (shared with core.boundary)."""
+    from core.criticality import critical_also_mask
+    return critical_also_mask(config, valid, out_map)
 
 
 # ── Nominal used for "elevated" (SP, driver labels) ───────────────────────────

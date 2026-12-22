@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from core.boundary import BoundaryError, _load_matrix, _pivot
+from core.boundary import BoundaryError, _labels, _load_matrix, _pivot
 from core.criticality import resolve_tau
 
 DEFAULT_BAND = (0.35, 0.65)
@@ -117,10 +117,9 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
     obj = config["objective"]
     metric, direction = obj["critical_metric"], obj["critical_direction"]
     scope, in_rows, out_rows = _load_matrix(db_path, lhs_only)
-    params, X, y_raw = _pivot(in_rows, out_rows, metric)
+    params, X, y_raw, valid, out_map = _pivot(in_rows, out_rows, metric)
     y = ((100.0 - y_raw) if direction == "below" else y_raw)
-    tau, tau_source = resolve_tau(config, db_path, y)
-    y_bin = (y >= tau).astype(int)
+    tau, tau_source, y_bin, _ = _labels(config, db_path, y, valid, out_map)
     if len(y_bin) < 100:
         raise AtlasError(f"only {len(y_bin)} complete scenarios; atlas needs >= 100")
 
@@ -207,6 +206,30 @@ def atlas_for_humans(result):
     return "\n".join(lines)
 
 
+def _render_single_input(ax, X, y_all, base, fi, model, idx, members, rec, rng, points, k):
+    """Panel for a one-input layer: P(critical) along that input, runs as a rug."""
+    name = members[0]
+    ia = idx[name]
+    g = np.linspace(X[:, ia].min(), X[:, ia].max(), 200)
+    P = model.predict_proba(g.reshape(-1, 1))[:, 1]
+    ax.axhspan(0.5, 1.0, color="#fdae61", alpha=0.25)
+    ax.plot(g, P, color="k", linewidth=1.6, label="P(critical)")
+    ax.axhline(0.5, color="k", linestyle=":", linewidth=0.8)
+    sub = rng.choice(base, size=min(points, len(base)), replace=False)
+    crit = y_all[sub] == 1
+    jit = rng.uniform(-0.03, 0.03, size=len(sub))
+    ax.scatter(X[sub, ia][~crit], (0.02 + jit)[~crit], s=14, c="#1a9850",
+               edgecolor="k", linewidth=0.3, label="not critical")
+    ax.scatter(X[sub, ia][crit], (0.98 + jit)[crit], s=18, c="#d7301f",
+               marker="x", label="critical")
+    ax.set_ylim(-0.05, 1.05)
+    ax.set_xlabel(name); ax.set_ylabel("P(critical)")
+    ax.set_title(f"L{rec['layer_index']} {rec['name']} — single input | "
+                 f"OOF AUC {rec['roc_auc']:.3f} | n={rec['n']:,}", fontsize=10)
+    if k == 0:
+        ax.legend(loc="best", fontsize=8)
+
+
 def _render_figure(path, X, y_all, params, results, metric, tau, scope,
                    points=3500, seed=0):
     import matplotlib
@@ -223,6 +246,9 @@ def _render_figure(path, X, y_all, params, results, metric, tau, scope,
         ax = axes.ravel()[k]
         members = rec["members"]
         top = rec["top2"]
+        if len(top) < 2:
+            _render_single_input(ax, X, y_all, base, fi, model, idx, members, rec, rng, points, k)
+            continue
         ia, ib = idx[top[0]], idx[top[1]]
         ia2, ib2 = members.index(top[0]), members.index(top[1])
         Xs = X[np.ix_(base, fi)]

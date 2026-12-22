@@ -119,7 +119,7 @@ def main():
 
     t0 = time.time()
     scope, in_rows, out_rows = _load_matrix(args.db, args.lhs_only)
-    params, X, y_raw = _pivot(in_rows, out_rows, args.metric)
+    params, X, y_raw, _, _ = _pivot(in_rows, out_rows, args.metric)
     y = (y_raw <= args.threshold).astype(int) if args.comparison == "le" else (y_raw >= args.threshold).astype(int)
     idx = {p: i for i, p in enumerate(params)}
 
