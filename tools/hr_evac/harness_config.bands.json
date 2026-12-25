@@ -62,7 +62,7 @@
   "inputs": {
     "discovery": "dynamic",
     "description": "4 situation knobs (scenario, response_hours, demand_scale, background_mult) + 4 band capacity losses band1_loss..band4_loss in [0, 0.5] (B1 next to the exits ... B4 east coast; equal shares of evacuation vehicle-miles; bands from tools/hr_evac/cut_bands.py). scenario is ordinal over 6 base scenarios sorted by baseline clearance: ES-27 20.75 h, ES-22 24.25, ES-06 32.08 (lane reversal), ES-05 43.5, ES-48 51.67 (lane reversal), ES-52 79.83.",
-    "sme_notes": "PROVISIONAL - to be set by the SME. Earlier closure campaigns: the I-64 / US-58 / US-17 exits (bands B2-B3) and the water crossings (B4) were the binding pieces."
+    "sme_notes": "SME 2026-12-22, from the 10-run band pilot: B1 and B3 strongest, B2 and B4 moderate and scenario-dependent; earlier closure campaigns: I-64 / US-58 / US-17 exits (B2-B3) and the water crossings (B4) bind."
   },
   "outputs": [
     {
@@ -221,11 +221,14 @@
     "surprise_definition": "Large added clearance (percent of the scenario's own baseline) from degrading a band far from the binding bottlenecks, at nominal demand, or on a light base scenario.",
     "element_potential": "sme",
     "sme_expected_drivers": {
+      "band1_loss": 0.6,
+      "band3_loss": 0.6,
+      "scenario": 0.6,
       "demand_scale": 0.5,
-      "band3_loss": 0.5,
-      "band4_loss": 0.5
+      "band2_loss": 0.4,
+      "band4_loss": 0.4
     },
-    "sme_context": "PROVISIONAL. Metric is added clearance as a percent of each base scenario's own nominal baseline; critical >= 25%. Bands split the network by network distance to the nearest exit into 4 equal shares of evacuation vehicle-miles: B1 < 22 mi (approaches to the exits), B2 22-41 mi (I-64 west of Williamsburg, US-460, US-58 west), B3 41-59 mi (Williamsburg, Gloucester, Suffolk ring), B4 > 59 mi (Southside and Peninsula cores incl. HRBT, MMMBT, Downtown Tunnel, where ~76% of evacuees start). Earlier single closures added up to 5-10 h (HRBT, I-64 WB, US-17, US-58)."
+    "sme_context": "Metric is added clearance as a percent of each base scenario's own nominal baseline; critical >= 25%. Bands split the network by network distance to the nearest exit into 4 equal shares of evacuation vehicle-miles: B1 < 22 mi (approaches to the exits), B2 22-41 mi (I-64 west of Williamsburg, US-460, US-58 west), B3 41-59 mi (Williamsburg, Gloucester, Suffolk ring), B4 > 59 mi (Southside and Peninsula cores incl. HRBT, MMMBT, Downtown Tunnel, where ~76% of evacuees start). Pilot 2026-12-22 (one band at 0.4 loss, nominal demand/rh/bg): ES-22 B1 +15.1%, B2 +7.2%, B3 +11.3%, B4 +15.8%; ES-52 B1 +16.5%, B2 +11.5%, B3 +22.5%, B4 +3.0%. No single band reaches 25%; band importance depends on the scenario (B4 matters on light scenarios, B3 on heavy). Expect criticals from band combinations, high demand and heavy scenarios."
   },
   "sampling": {
     "initial_n": 72,
