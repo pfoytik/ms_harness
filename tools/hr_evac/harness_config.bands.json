@@ -210,7 +210,7 @@
     "critical_metric": "added_clearance_pct",
     "critical_direction": "above",
     "critical_threshold_quantile": 0.5,
-    "critical_threshold": 25.0,
+    "critical_threshold": 40.0,
     "critical_also": [
       {
         "metric": "cleared",
@@ -228,7 +228,7 @@
       "band2_loss": 0.4,
       "band4_loss": 0.4
     },
-    "sme_context": "Metric is added clearance as a percent of each base scenario's own nominal baseline; critical >= 25%. Bands split the network by network distance to the nearest exit into 4 equal shares of evacuation vehicle-miles: B1 < 22 mi (approaches to the exits), B2 22-41 mi (I-64 west of Williamsburg, US-460, US-58 west), B3 41-59 mi (Williamsburg, Gloucester, Suffolk ring), B4 > 59 mi (Southside and Peninsula cores incl. HRBT, MMMBT, Downtown Tunnel, where ~76% of evacuees start). Pilot 2026-12-22 (one band at 0.4 loss, nominal demand/rh/bg): ES-22 B1 +15.1%, B2 +7.2%, B3 +11.3%, B4 +15.8%; ES-52 B1 +16.5%, B2 +11.5%, B3 +22.5%, B4 +3.0%. No single band reaches 25%; band importance depends on the scenario (B4 matters on light scenarios, B3 on heavy). Expect criticals from band combinations, high demand and heavy scenarios."
+    "sme_context": "Metric is added clearance as a percent of each base scenario's own nominal baseline; critical >= 40%. Bands split the network by network distance to the nearest exit into 4 equal shares of evacuation vehicle-miles: B1 < 22 mi (approaches to the exits), B2 22-41 mi (I-64 west of Williamsburg, US-460, US-58 west), B3 41-59 mi (Williamsburg, Gloucester, Suffolk ring), B4 > 59 mi (Southside and Peninsula cores incl. HRBT, MMMBT, Downtown Tunnel, where ~76% of evacuees start). Pilot 2026-12-22 (one band at 0.4 loss, nominal demand/rh/bg): ES-22 B1 +15.1%, B2 +7.2%, B3 +11.3%, B4 +15.8%; ES-52 B1 +16.5%, B2 +11.5%, B3 +22.5%, B4 +3.0%. No single band comes near 40%; band importance depends on the scenario (B4 matters on light scenarios, B3 on heavy). Expect criticals from band combinations, high demand and heavy scenarios."
   },
   "sampling": {
     "initial_n": 72,
