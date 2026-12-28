@@ -38,7 +38,7 @@ Inputs listed in `analysis.binary_inputs` are fitted as 0/1 switches; see
 ```
 
 Options: `--lhs-only` (first sweep only), `--band LO HI`, `--figure PATH`
-(default `<db>.atlas.png`), `--no-figure`, `--no-save`.
+(default `<db>.atlas.png`), `--no-figure`, `--no-save`, `--cumulative` / `--separate`.
 
 Layers are resolved in this order:
 
@@ -56,6 +56,25 @@ Layers are resolved in this order:
    ```
 2. Else auto from the network's topological depth (sinks first) — layer names
    are `depth-dN`, which is only as interpretable as your network.
+
+## Cumulative layers
+
+By default each layer sees only its own inputs. An input that matters only in
+combination with an earlier layer (a closure that hurts only when demand is
+high, say) can then look like it does nothing. With `--cumulative`, or
+`"cumulative": true` in `boundary_atlas`, each layer also gets every earlier
+layer's inputs. It is still fitted only on the runs those layers left uncertain.
+
+- **Separate** asks what a layer can decide on its own.
+- **Cumulative** asks what can be decided once a layer is added to what came
+  before. A good AUC there is not proof that the new layer did the work: the
+  earlier inputs can contribute too. Check the importances, and compare with a
+  separate run.
+- Layer 1 is the same in both. Later layers can be fitted on different runs, so
+  do not compare their AUCs directly.
+- Each figure panel shows the layer's own strongest input against the strongest
+  other input. Saved rows have `"cumulative": true` in `metrics_json`.
+- More inputs on few runs overfit more easily; be careful when `n` is small.
 
 ## net_local_02 reference run
 

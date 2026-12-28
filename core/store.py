@@ -393,7 +393,8 @@ def save_atlas_run(db_path: str, result: dict) -> str:
              r["layer_index"], r["name"], json.dumps(r["members"]),
              r["n"], r["n_critical"], r["base_rate"],
              json.dumps({k: r[k] for k in
-                         ("roc_auc", "pr_auc", "balanced_accuracy", "brier", "log_loss", "cv_folds")}),
+                         ("roc_auc", "pr_auc", "balanced_accuracy", "brier", "log_loss", "cv_folds")}
+                        | ({"cumulative": True} if result.get("cumulative") else {})),
              r["uncertain_share"], json.dumps(r["top2"]), json.dumps(r["importances"])),
         )
     conn.commit()
