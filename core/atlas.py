@@ -210,6 +210,30 @@ def atlas_for_humans(result):
     return "\n".join(lines)
 
 
+def _render_single_input(ax, X, y_all, base, model, ia, rec, rng, points, binary, legend):
+    """Panel for a one-input layer: P(critical) along that input, with the runs
+    drawn along the bottom (not critical) and top (critical)."""
+    g = np.linspace(X[:, ia].min(), X[:, ia].max(), 200)
+    P = model.predict_proba(g.reshape(-1, 1))[:, 1]
+    ax.axhspan(0.5, 1.0, color="#fdae61", alpha=0.25)
+    ax.plot(g, P, color="k", linewidth=1.6, label="P(critical)")
+    ax.axhline(0.5, color="k", linestyle=":", linewidth=0.8)
+    sub = rng.choice(base, size=min(points, len(base)), replace=False)
+    crit = y_all[sub] == 1
+    x = jitter_binary(X[sub, ia], binary, rng)
+    jit = rng.uniform(-0.03, 0.03, size=len(sub))
+    ax.scatter(x[~crit], (0.02 + jit)[~crit], s=14, c="#1a9850",
+               edgecolor="k", linewidth=0.3, label="not critical")
+    ax.scatter(x[crit], (0.98 + jit)[crit], s=18, c="#d7301f",
+               marker="x", label="critical")
+    ax.set_ylim(-0.05, 1.05)
+    ax.set_xlabel(rec["members"][0]); ax.set_ylabel("P(critical)")
+    ax.set_title(f"L{rec['layer_index']} {rec['name']} — single input | "
+                 f"OOF AUC {rec['roc_auc']:.3f} | n={rec['n']:,}", fontsize=10)
+    if legend:
+        ax.legend(loc="best", fontsize=8)
+
+
 def _render_figure(path, X, y_all, params, results, metric, tau, scope,
                    points=3500, seed=0, binarized=()):
     import matplotlib
@@ -226,6 +250,10 @@ def _render_figure(path, X, y_all, params, results, metric, tau, scope,
         ax = axes.ravel()[k]
         members = rec["members"]
         top = rec["top2"]
+        if len(top) < 2:
+            _render_single_input(ax, X, y_all, base, model, idx[top[0]], rec, rng, points,
+                                 top[0] in binarized, legend=(k == 0))
+            continue
         ia, ib = idx[top[0]], idx[top[1]]
         ia2, ib2 = members.index(top[0]), members.index(top[1])
         Xs = X[np.ix_(base, fi)]

@@ -23,7 +23,8 @@ scree-plot marginal value). Read them together:
    (< 60 scenarios or < 10 criticals), recording what was truncated.
 5. Output: per-layer table (OOF metrics, uncertain share, top-2 inputs by
    permutation importance), an optional figure (one panel per layer, boundary
-   on the layer's top-2 inputs), and rows in the `atlas_layers` table.
+   on the layer's top-2 inputs, or a P(critical) curve for a one-input layer),
+   and rows in the `atlas_layers` table.
 
 OOF predictions are used throughout, so no layer sees its own leakage.
 
