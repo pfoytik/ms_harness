@@ -27,6 +27,9 @@ scree-plot marginal value). Read them together:
 
 OOF predictions are used throughout, so no layer sees its own leakage.
 
+Inputs listed in `analysis.binary_inputs` are fitted as 0/1 switches; see
+"On/off inputs" in `docs/BOUNDARY.md`.
+
 ## Usage
 
 ```bash
