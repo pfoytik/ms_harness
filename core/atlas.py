@@ -103,8 +103,15 @@ def resolve_layers(config, params):
 # ── core fit ──────────────────────────────────────────────────────────────────
 
 def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
-              seed=12345, save=True, figure_path=None, layers_override=None):
-    """Fit the layer atlas. Returns a result dict (also saved if save=True)."""
+              seed=12345, save=True, figure_path=None, layers_override=None,
+              cumulative=None):
+    """Fit the layer atlas. Returns a result dict (also saved if save=True).
+
+    cumulative (default: boundary_atlas.cumulative, else False): layer k is fit
+    on its own inputs PLUS every earlier layer's inputs, still only inside the
+    zone the earlier layers left uncertain. Without it each layer sees only its
+    own inputs, so an effect that depends on an earlier layer looks weak or
+    vanishes."""
     try:
         from sklearn.ensemble import HistGradientBoostingClassifier
         from sklearn.inspection import permutation_importance
@@ -119,6 +126,8 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
     scope, in_rows, out_rows = _load_matrix(db_path, lhs_only)
     params, X, y_raw, valid, out_map = _pivot(in_rows, out_rows, metric)
     X, binarized = binarize_inputs(config, params, X)
+    if cumulative is None:
+        cumulative = bool((config.get("boundary_atlas") or {}).get("cumulative", False))
     y = ((100.0 - y_raw) if direction == "below" else y_raw)
     tau, tau_source, y_bin, _ = _labels(config, db_path, y, valid, out_map)
     if len(y_bin) < 100:
@@ -135,8 +144,11 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
     lo, hi = band
     zone = np.ones(len(y_bin), dtype=bool)
     results, truncated = [], None
+    prior = []  # inputs of the earlier layers, used only when cumulative
     for k, (name, members) in enumerate(layers, 1):
-        fi = [idx[m] for m in members]
+        feats = [m for m in prior if m not in members] + members if cumulative else members
+        prior = prior + [m for m in members if m not in prior]
+        fi = [idx[m] for m in feats]
         base = np.where(zone)[0]
         Xs, ys = X[np.ix_(base, fi)], y_bin[base]
         n_pos = int(ys.sum())
@@ -152,11 +164,15 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
         model.fit(Xs, ys)
         imp = permutation_importance(model, Xs, ys, n_repeats=10,
                                      random_state=seed, scoring="roc_auc").importances_mean
-        imp_map = dict(sorted(zip(members, imp.tolist()), key=lambda kv: kv[1], reverse=True))
-        top2 = [n for n, _ in list(imp_map.items())[:2]]
+        imp_map = dict(sorted(zip(feats, imp.tolist()), key=lambda kv: kv[1], reverse=True))
+        top2 = list(imp_map)[:2]
+        if len(feats) > len(members):
+            # this layer's strongest input, paired with the strongest other input
+            own = next(n for n in imp_map if n in members)
+            top2 = [own, next(n for n in imp_map if n != own)]
         uncertain = float(np.mean((oof >= lo) & (oof <= hi)))
         rec = {
-            "layer_index": k, "name": name, "members": members,
+            "layer_index": k, "name": name, "members": members, "features": feats,
             "n": int(len(ys)), "n_critical": n_pos,
             "base_rate": float(ys.mean()),
             "roc_auc": float(roc_auc_score(ys, oof)),
@@ -178,14 +194,15 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
         "scope": scope, "metric": metric, "direction": direction,
         "tau": float(tau), "tau_source": tau_source,
         "lhs_only": bool(lhs_only), "seed": seed, "band": [lo, hi],
-        "binarized": binarized,
+        "cumulative": bool(cumulative), "binarized": binarized,
         "layers": [r for r, _, _, _ in results],
         "truncated": truncated,
         "figure": None,
     }
     if figure_path:
         result["figure"] = _render_figure(figure_path, X, y_bin, params,
-                                          results, metric, tau, scope, binarized=binarized)
+                                          results, metric, tau, scope, binarized=binarized,
+                                          cumulative=cumulative)
     if save:
         from core.store import save_atlas_run
         result["run_id"] = save_atlas_run(db_path, result)
@@ -194,7 +211,8 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
 
 def atlas_for_humans(result):
     lines = [f"Layer atlas ({result['scope']}, tau={result['tau']:.4g} via {result['tau_source']}, "
-             f"band [{result['band'][0]}, {result['band'][1]}])"]
+             f"band [{result['band'][0]}, {result['band'][1]}]"
+             + (", cumulative" if result.get("cumulative") else "") + ")"]
     if result.get("binarized"):
         lines.append(f"  binary (0/1) inputs: {', '.join(result['binarized'])}")
     for r in result["layers"]:
@@ -235,7 +253,7 @@ def _render_single_input(ax, X, y_all, base, model, ia, rec, rng, points, binary
 
 
 def _render_figure(path, X, y_all, params, results, metric, tau, scope,
-                   points=3500, seed=0, binarized=()):
+                   points=3500, seed=0, binarized=(), cumulative=False):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -248,7 +266,7 @@ def _render_figure(path, X, y_all, params, results, metric, tau, scope,
     rng = np.random.default_rng(seed)
     for k, (rec, model, base, fi) in enumerate(results):
         ax = axes.ravel()[k]
-        members = rec["members"]
+        members = rec["features"]
         top = rec["top2"]
         if len(top) < 2:
             _render_single_input(ax, X, y_all, base, model, idx[top[0]], rec, rng, points,
@@ -281,7 +299,8 @@ def _render_figure(path, X, y_all, params, results, metric, tau, scope,
     for j in range(n, nrows * ncols):
         axes.ravel()[j].axis("off")
     fig.suptitle(f"Layered boundary atlas — {metric}, tau={tau:.4g} ({scope})\n"
-                 "each layer fit on the scenarios the prior layers cannot call",
+                 "each layer fit on the scenarios the prior layers cannot call"
+                 + (" (cumulative: earlier layers' inputs included)" if cumulative else ""),
                  fontsize=11)
     fig.tight_layout(rect=[0, 0, 1, 0.93])
     fig.savefig(path, dpi=150, bbox_inches="tight")
