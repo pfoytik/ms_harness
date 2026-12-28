@@ -97,6 +97,50 @@ def _compute_potentials(potential_type: str, node_ids: list[str],
     raise ValueError(f"Unknown potential_type: {potential_type!r}")
 
 
+# ── Nominal used for "elevated" (SP, driver labels) ───────────────────────────
+
+def _configured_nominals(config: dict) -> dict:
+    """{input_id: nominal} from the adapter's discover_inputs (the values the
+    adapter treats as baseline). {} if the adapter can't be loaded."""
+    try:
+        name = config["tool"]["adapter"]
+        path = Path(__file__).parent.parent / "tools" / name / "input_processor.py"
+        spec = importlib.util.spec_from_file_location(f"_{name}_input_processor", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return {s["id"]: float(s["nominal"]) for s in mod.discover_inputs(config["tool"]["adapter_config"])
+                if s.get("nominal") is not None}
+    except Exception as e:
+        print(f"[analyzer] warning: configured nominals unavailable ({e}); using sample means")
+        return {}
+
+
+def _sp_nominals(config: dict, params_set: list[str], X: np.ndarray) -> tuple[dict, str]:
+    """Threshold above which an input counts as elevated/degraded in SP and in the
+    sme_drivers_elevated labels.
+
+    objective.sp_nominal = "sample_mean" (default): the column mean of the
+    analyzed data. It drifts when targeted sweeps are pooled (use_all_data).
+    "configured": each input's nominal from the adapter's input specs, falling
+    back to the sample mean for any input without one. Best for switches whose
+    nominal is the value above which they act. Avoid it for inputs whose nominal
+    is the bottom of their range: they count as elevated in nearly every run, so
+    SP stops telling runs apart."""
+    means = {p: float(X[:, j].mean()) for j, p in enumerate(params_set)}
+    mode = config.get("objective", {}).get("sp_nominal", "sample_mean")
+    if mode == "sample_mean":
+        return means, "sample_mean"
+    if mode != "configured":
+        raise ValueError(f"objective.sp_nominal must be 'sample_mean' or 'configured', not {mode!r}")
+    conf = _configured_nominals(config)
+    missing = [p for p in params_set if p not in conf]
+    if missing and conf:
+        print(f"[analyzer] warning: no configured nominal for {missing}; using sample means for them")
+    return {p: conf.get(p, means[p]) for p in params_set}, ("configured" if conf and not missing
+                                                            else "configured+sample_mean" if conf
+                                                            else "sample_mean (fallback)")
+
+
 # ── Scenario potential SP(x) ──────────────────────────────────────────────────
 
 def _scenario_potential(weights_row: dict, potentials: dict,
@@ -323,7 +367,8 @@ def analyze(sweep_id: int, db_path: str, config: dict,
 
     # Potentials, nominal, SP
     potentials = _compute_potentials(potential_type, params_set, X, config)
-    nominal    = {p: X[:, j].mean() for j, p in enumerate(params_set)}
+    nominal, nominal_source = _sp_nominals(config, params_set, X)
+    sample_means = {p: float(X[:, j].mean()) for j, p in enumerate(params_set)}
 
     sp_vals = np.array([
         _scenario_potential(inp_map[sid], potentials, nominal, potential_type)
@@ -407,7 +452,8 @@ def analyze(sweep_id: int, db_path: str, config: dict,
                 source="sweep",
                 drivers=elevated or None,
                 groups=_resolve_groups(config, params_set),
-                nominal=float(np.mean(list(nominal.values()))) if nominal else 0.0,
+                # registry descriptor elevation: unchanged scalar (mean of sample means)
+                nominal=float(np.mean(list(sample_means.values()))) if sample_means else 0.0,
             )
         if emit_finding and meta["n_in_box"] > 0:
             existing = [f for f in _findings.list_findings(db_path)
@@ -435,7 +481,8 @@ def analyze(sweep_id: int, db_path: str, config: dict,
                     },
                     provenance={"sweep_id": sweep_id, "lambda1": lambda1, "lambda2": lambda2,
                                 "potential": potential_type, "metric": metric,
-                                "direction": direction, "tau_source": tau_source},
+                                "direction": direction, "tau_source": tau_source,
+                                "sp_nominal": nominal_source},
                 )
     except Exception as e:
         print(f"[registry] warning: emission skipped: {e}")
@@ -451,6 +498,8 @@ def analyze(sweep_id: int, db_path: str, config: dict,
         "critical_also":      also_rules,
         "n_forced_critical":  int(forced_mask.sum()),
         "n_forced_only":      int((forced_mask & ~(y_cmp >= tau)).sum()),
+        "sp_nominal":         nominal_source,
+        "sp_nominal_values":  {k: round(float(v), 4) for k, v in nominal.items()},
         "potential_type":     potential_type,
         "z_bar":              float(meta["z_bar"]),
         "n_in_box":           int(meta["n_in_box"]),
