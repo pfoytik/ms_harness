@@ -333,10 +333,15 @@ def analyze(sweep_id: int, db_path: str, config: dict,
     # Critical label. tau is on the internal "higher = worse" scale y and is
     # frozen against targeted-sweep drift — see core/criticality.py (shared with
     # the boundary discovery analyzer so both agree on who is critical).
-    from core.criticality import resolve_tau
+    from core.criticality import critical_also_mask, critical_mask as _critical_mask, resolve_tau
     tau, tau_source = resolve_tau(config, db_path, y)
     tau_raw       = (100.0 - tau) if direction == "below" else tau
-    critical_mask = y >= tau
+    # objective.critical_also: runs matching a rule are critical regardless of
+    # the metric; their y is lifted to tau so Z/PRIM treat them as critical too.
+    forced_mask, also_rules = critical_also_mask(config, valid, out_map)
+    y_cmp = y.copy()
+    y = np.where(forced_mask, np.maximum(y, tau), y)
+    critical_mask = _critical_mask(config, y, tau, forced_mask)
 
     # Z scores
     Z, t_norm, sp_norm = _surprise_scores(y, sp_vals, lambda1=lambda1, lambda2=lambda2)
@@ -443,6 +448,9 @@ def analyze(sweep_id: int, db_path: str, config: dict,
         "tau_quantile":       tau_q,
         "tau_raw":            float(tau_raw),
         "tau_source":         tau_source,
+        "critical_also":      also_rules,
+        "n_forced_critical":  int(forced_mask.sum()),
+        "n_forced_only":      int((forced_mask & ~(y_cmp >= tau)).sum()),
         "potential_type":     potential_type,
         "z_bar":              float(meta["z_bar"]),
         "n_in_box":           int(meta["n_in_box"]),

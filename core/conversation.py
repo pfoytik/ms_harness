@@ -294,8 +294,13 @@ def _critical_rule(report: dict) -> str:
     if "tau_raw" not in report:
         return f"tau={report['tau']:.1f} on internal scale"
     op = "<=" if report.get("direction") == "below" else ">="
-    return (f"{report['metric']} {op} {report['tau_raw']:.1f}; "
+    rule = (f"{report['metric']} {op} {report['tau_raw']:.1f}; "
             f"threshold fixed from {report['tau_source']}")
+    for r in report.get("critical_also") or []:
+        rule += f"; also critical if {r['metric']} {r.get('op', '==')} {r['value']}"
+    if report.get("n_forced_only"):
+        rule += f" ({report['n_forced_only']} run(s) critical by that rule alone)"
+    return rule
 
 
 def _report_block(report: dict, n_top: int = 5) -> str:
