@@ -28,7 +28,8 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from core.boundary import BoundaryError, _labels, _load_matrix, _pivot
+from core.boundary import (BoundaryError, _labels, _load_matrix, _pivot,
+                           binarize_inputs, jitter_binary)
 
 DEFAULT_BAND = (0.35, 0.65)
 MIN_ZONE = 60          # stop conditioning below this many scenarios
@@ -117,6 +118,7 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
     metric, direction = obj["critical_metric"], obj["critical_direction"]
     scope, in_rows, out_rows = _load_matrix(db_path, lhs_only)
     params, X, y_raw, valid, out_map = _pivot(in_rows, out_rows, metric)
+    X, binarized = binarize_inputs(config, params, X)
     y = ((100.0 - y_raw) if direction == "below" else y_raw)
     tau, tau_source, y_bin, _ = _labels(config, db_path, y, valid, out_map)
     if len(y_bin) < 100:
@@ -176,13 +178,14 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
         "scope": scope, "metric": metric, "direction": direction,
         "tau": float(tau), "tau_source": tau_source,
         "lhs_only": bool(lhs_only), "seed": seed, "band": [lo, hi],
+        "binarized": binarized,
         "layers": [r for r, _, _, _ in results],
         "truncated": truncated,
         "figure": None,
     }
     if figure_path:
         result["figure"] = _render_figure(figure_path, X, y_bin, params,
-                                          results, metric, tau, scope)
+                                          results, metric, tau, scope, binarized=binarized)
     if save:
         from core.store import save_atlas_run
         result["run_id"] = save_atlas_run(db_path, result)
@@ -192,6 +195,8 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
 def atlas_for_humans(result):
     lines = [f"Layer atlas ({result['scope']}, tau={result['tau']:.4g} via {result['tau_source']}, "
              f"band [{result['band'][0]}, {result['band'][1]}])"]
+    if result.get("binarized"):
+        lines.append(f"  binary (0/1) inputs: {', '.join(result['binarized'])}")
     for r in result["layers"]:
         lines.append(
             f"  L{r['layer_index']} {r['name']:<22s} n={r['n']:>6,} pos={r['base_rate']:.1%} | "
@@ -206,7 +211,7 @@ def atlas_for_humans(result):
 
 
 def _render_figure(path, X, y_all, params, results, metric, tau, scope,
-                   points=3500, seed=0):
+                   points=3500, seed=0, binarized=()):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -234,9 +239,11 @@ def _render_figure(path, X, y_all, params, results, metric, tau, scope,
         ax.contour(GA, GB, P, levels=[0.5], colors="k", linewidths=1.5)
         sub = rng.choice(base, size=min(points, len(base)), replace=False)
         crit = y_all[sub] == 1
-        ax.scatter(X[sub, ia][~crit], X[sub, ib][~crit], s=5, c="#1a9850",
+        xa = jitter_binary(X[sub, ia], top[0] in binarized, rng)
+        xb = jitter_binary(X[sub, ib], top[1] in binarized, rng)
+        ax.scatter(xa[~crit], xb[~crit], s=5, c="#1a9850",
                    alpha=.35, label="not critical")
-        ax.scatter(X[sub, ia][crit], X[sub, ib][crit], s=7, c="#d7301f",
+        ax.scatter(xa[crit], xb[crit], s=7, c="#d7301f",
                    marker="x", alpha=.5, label="critical")
         ax.set_xlabel(top[0]); ax.set_ylabel(top[1])
         ax.set_title(f"L{rec['layer_index']} {rec['name']} — top-2: {top[0]},{top[1]} | "

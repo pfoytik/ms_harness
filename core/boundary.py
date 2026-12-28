@@ -74,6 +74,29 @@ def _pivot(in_rows, out_rows, metric):
     return params, X, y_raw, valid, out_map
 
 
+def binarize_inputs(config, params, X):
+    """analysis.binary_inputs: {input: threshold}. Inputs that are really on/off
+    switches (on iff value > threshold) are replaced by 0/1 before any
+    boundary/atlas fit, so the classifier does not chase noise in the
+    meaningless variation within each state. Returns (X, [binarized names])."""
+    spec = (config.get("analysis") or {}).get("binary_inputs") or {}
+    unknown = [p for p in spec if p not in params]
+    if unknown:
+        print(f"[boundary] warning: analysis.binary_inputs not in the data, ignored: {unknown}")
+    done = [p for p in params if p in spec]
+    if done:
+        X = X.copy()
+        for p in done:
+            j = params.index(p)
+            X[:, j] = (X[:, j] > float(spec[p])).astype(float)
+    return X, done
+
+
+def jitter_binary(v, is_binary, rng):
+    """Spread the points of a 0/1 input a little so figures show every run."""
+    return v + rng.uniform(-0.04, 0.04, len(v)) if is_binary else v
+
+
 def _labels(config, db_path, y, valid, out_map):
     """Critical labels: y >= tau, plus any run matching objective.critical_also
     (same rule as core.analyzer, so PRIM and the boundary agree)."""
@@ -197,6 +220,7 @@ def analyze_boundary(db_path, config, *, lhs_only=False, min_samples=30,
 
     scope, in_rows, out_rows = _load_matrix(db_path, lhs_only)
     params, X, y_raw, valid, out_map = _pivot(in_rows, out_rows, metric)
+    X, binarized = binarize_inputs(config, params, X)
 
     y = (100.0 - y_raw) if direction == "below" else y_raw
     if len(y) < min_samples:
@@ -217,6 +241,7 @@ def analyze_boundary(db_path, config, *, lhs_only=False, min_samples=30,
         "n_samples": int(len(y)), "n_critical": n_pos,
         "critical_also": obj.get("critical_also") or [],
         "n_forced_only": n_forced_only,
+        "binarized": binarized,
         "base_rate": float(n_pos / len(y)),
         "params": params,
         "model": model,
@@ -241,6 +266,8 @@ def boundary_for_humans(result):
     lines.append(f"Boundary fit on {result['n_samples']} scenarios "
                  f"({result['n_critical']} critical, base rate {result['base_rate']:.1%}, "
                  f"tau={result['tau']:.4g} via {result['tau_source']})")
+    if result.get("binarized"):
+        lines.append(f"  binary (0/1) inputs: {', '.join(result['binarized'])}")
     if result.get("n_forced_only"):
         lines.append(f"  + {result['n_forced_only']} critical only via critical_also rules")
     lines.append(f"  scope: {result['scope']}  |  model: {result.get('model', 'hist_gb')}"
@@ -279,6 +306,7 @@ def render_figure(db_path, config, path, *, lhs_only=False, seed=12345, model="h
     scope, in_rows, out_rows = _load_matrix(db_path, lhs_only)
     metric, direction = config["objective"]["critical_metric"], config["objective"]["critical_direction"]
     params, X, y_raw, valid, out_map = _pivot(in_rows, out_rows, metric)
+    X, binarized = binarize_inputs(config, params, X)
     y = (100.0 - y_raw) if direction == "below" else y_raw
     tau, _, yb, _ = _labels(config, db_path, y, valid, out_map)
     fit = _fit(X, yb, params, seed, cv_folds=5, model_name=model)
@@ -287,6 +315,7 @@ def render_figure(db_path, config, path, *, lhs_only=False, seed=12345, model="h
     pairs = [(top[i], top[j]) for i in range(len(top)) for j in range(i + 1, len(top))]
     fig, axes = plt.subplots(1, len(pairs), figsize=(6 * len(pairs), 5.2), squeeze=False)
     from sklearn.preprocessing import StandardScaler
+    rng = np.random.default_rng(seed)
     for ax, (pa, pb) in zip(axes[0], pairs):
         ia, ib = params.index(pa), params.index(pb)
         ga, gb = np.linspace(X[:, ia].min(), X[:, ia].max(), 60), np.linspace(X[:, ib].min(), X[:, ib].max(), 60)
@@ -296,9 +325,11 @@ def render_figure(db_path, config, path, *, lhs_only=False, seed=12345, model="h
         P = fit["estimator"].predict_proba(grid)[:, 1].reshape(GA.shape)
         ax.contourf(GA, GB, P, levels=[0, .25, .5, .75, 1.0], cmap="RdYlGn_r", alpha=0.65)
         ax.contour(GA, GB, P, levels=[0.5], colors="k", linewidths=1.6)
-        ax.scatter(X[yb == 0, ia], X[yb == 0, ib], s=14, c="#1a9850", edgecolor="k",
+        xa = jitter_binary(X[:, ia], pa in binarized, rng)
+        xb = jitter_binary(X[:, ib], pb in binarized, rng)
+        ax.scatter(xa[yb == 0], xb[yb == 0], s=14, c="#1a9850", edgecolor="k",
                    linewidth=0.3, label="not critical")
-        ax.scatter(X[yb == 1, ia], X[yb == 1, ib], s=18, c="#d7301f", marker="x",
+        ax.scatter(xa[yb == 1], xb[yb == 1], s=18, c="#d7301f", marker="x",
                    label="critical")
         ax.set_xlabel(pa); ax.set_ylabel(pb)
         ax.legend(loc="best", fontsize=8)

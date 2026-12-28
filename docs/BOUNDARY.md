@@ -81,6 +81,30 @@ Boundary fit on 1000 scenarios (374 critical, base rate 37.4%, tau=73.8 via q0.5
   log-odds of criticality; **negative interactions** are cases where one input
   dampens the effect of another.
 
+## On/off inputs
+
+Some inputs are really switches: the adapter samples a number but only acts on
+whether it is above a threshold. List them in the config so the boundary and
+the layer atlas see 0/1 instead of the raw number:
+
+```json
+"analysis": {
+  "binary_inputs": {"valve_closed": 0.5, "pump_off": 0.75}
+}
+```
+
+Each entry is `input id: threshold`; the input counts as on when its value is
+**greater than** the threshold, so use the same threshold as the adapter.
+Without this, the classifier can fit noise in the variation within each state,
+which means nothing to the simulator. Converted inputs are named in the output,
+and figures spread their points slightly so overlapping runs stay visible.
+
+- Leave out inputs whose size matters, even if they can be 0. Converting them
+  throws that information away.
+- Only two states are supported. An input with three or more states (open,
+  reduced, closed) loses a distinction whichever threshold is used.
+- PRIM, Morris and Sobol still use the sampled values.
+
 ## Honest limitations
 
 - **Correlational, not causal.** The boundary describes the sampled input→output
