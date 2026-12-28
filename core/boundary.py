@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 import numpy as np
 
 from core.store import load_all_data, load_sweep_data, first_lhs_sweep_id
-from core.criticality import resolve_tau
+from core.criticality import critical_also_mask, resolve_tau
 
 
 class BoundaryError(RuntimeError):
@@ -71,7 +71,17 @@ def _pivot(in_rows, out_rows, metric):
     valid = [sid for sid in scenario_ids if metric in out_map.get(sid, {})]
     X = np.array([[inp_map[sid].get(p, 0.5) for p in params] for sid in valid], dtype=float)
     y_raw = np.array([out_map[sid][metric] for sid in valid], dtype=float)
-    return params, X, y_raw
+    return params, X, y_raw, valid, out_map
+
+
+def _labels(config, db_path, y, valid, out_map):
+    """Critical labels: y >= tau, plus any run matching objective.critical_also
+    (same rule as core.analyzer, so PRIM and the boundary agree)."""
+    tau, tau_source = resolve_tau(config, db_path, y)
+    forced, _ = critical_also_mask(config, valid, out_map)
+    y_bin = ((y >= tau) | forced).astype(int)
+    n_forced_only = int((forced & ~(y >= tau)).sum())
+    return tau, tau_source, y_bin, n_forced_only
 
 
 def _fit(X, y_bin, params, seed, cv_folds, model_name="hist_gb"):
@@ -186,14 +196,13 @@ def analyze_boundary(db_path, config, *, lhs_only=False, min_samples=30,
     metric, direction = obj["critical_metric"], obj["critical_direction"]
 
     scope, in_rows, out_rows = _load_matrix(db_path, lhs_only)
-    params, X, y_raw = _pivot(in_rows, out_rows, metric)
+    params, X, y_raw, valid, out_map = _pivot(in_rows, out_rows, metric)
 
     y = (100.0 - y_raw) if direction == "below" else y_raw
     if len(y) < min_samples:
         raise BoundaryError(f"only {len(y)} complete scenarios (need >= {min_samples})")
 
-    tau, tau_source = resolve_tau(config, db_path, y)
-    y_bin = (y >= tau).astype(int)
+    tau, tau_source, y_bin, n_forced_only = _labels(config, db_path, y, valid, out_map)
     n_pos = int(y_bin.sum())
     if n_pos < min_positives:
         raise BoundaryError(
@@ -206,6 +215,8 @@ def analyze_boundary(db_path, config, *, lhs_only=False, min_samples=30,
         "scope": scope, "metric": metric, "direction": direction,
         "tau": float(tau), "tau_source": tau_source,
         "n_samples": int(len(y)), "n_critical": n_pos,
+        "critical_also": obj.get("critical_also") or [],
+        "n_forced_only": n_forced_only,
         "base_rate": float(n_pos / len(y)),
         "params": params,
         "model": model,
@@ -230,6 +241,8 @@ def boundary_for_humans(result):
     lines.append(f"Boundary fit on {result['n_samples']} scenarios "
                  f"({result['n_critical']} critical, base rate {result['base_rate']:.1%}, "
                  f"tau={result['tau']:.4g} via {result['tau_source']})")
+    if result.get("n_forced_only"):
+        lines.append(f"  + {result['n_forced_only']} critical only via critical_also rules")
     lines.append(f"  scope: {result['scope']}  |  model: {result.get('model', 'hist_gb')}"
                  + ("" if result["lhs_only"] else
                     "  [includes targeted sweeps; pass --lhs-only for the unbiased view]"))
@@ -265,10 +278,9 @@ def render_figure(db_path, config, path, *, lhs_only=False, seed=12345, model="h
 
     scope, in_rows, out_rows = _load_matrix(db_path, lhs_only)
     metric, direction = config["objective"]["critical_metric"], config["objective"]["critical_direction"]
-    params, X, y_raw = _pivot(in_rows, out_rows, metric)
+    params, X, y_raw, valid, out_map = _pivot(in_rows, out_rows, metric)
     y = (100.0 - y_raw) if direction == "below" else y_raw
-    tau, _ = resolve_tau(config, db_path, y)
-    yb = (y >= tau).astype(int)
+    tau, _, yb, _ = _labels(config, db_path, y, valid, out_map)
     fit = _fit(X, yb, params, seed, cv_folds=5, model_name=model)
 
     top = list(fit["importances"])[:3]

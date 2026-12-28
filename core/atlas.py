@@ -28,8 +28,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from core.boundary import BoundaryError, _load_matrix, _pivot
-from core.criticality import resolve_tau
+from core.boundary import BoundaryError, _labels, _load_matrix, _pivot
 
 DEFAULT_BAND = (0.35, 0.65)
 MIN_ZONE = 60          # stop conditioning below this many scenarios
@@ -117,10 +116,9 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
     obj = config["objective"]
     metric, direction = obj["critical_metric"], obj["critical_direction"]
     scope, in_rows, out_rows = _load_matrix(db_path, lhs_only)
-    params, X, y_raw = _pivot(in_rows, out_rows, metric)
+    params, X, y_raw, valid, out_map = _pivot(in_rows, out_rows, metric)
     y = ((100.0 - y_raw) if direction == "below" else y_raw)
-    tau, tau_source = resolve_tau(config, db_path, y)
-    y_bin = (y >= tau).astype(int)
+    tau, tau_source, y_bin, _ = _labels(config, db_path, y, valid, out_map)
     if len(y_bin) < 100:
         raise AtlasError(f"only {len(y_bin)} complete scenarios; atlas needs >= 100")
 
