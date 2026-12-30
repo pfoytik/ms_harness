@@ -383,7 +383,7 @@ def analyze(sweep_id: int, db_path: str, config: dict,
     tau_raw       = (100.0 - tau) if direction == "below" else tau
     # objective.critical_also: runs matching a rule are critical regardless of
     # the metric; their y is lifted to tau so Z/PRIM treat them as critical too.
-    forced_mask, also_rules = critical_also_mask(config, valid, out_map)
+    forced_mask, also_rules = critical_also_mask(config, valid, out_map, db_path)
     y_cmp = y.copy()
     y = np.where(forced_mask, np.maximum(y, tau), y)
     critical_mask = _critical_mask(config, y, tau, forced_mask)

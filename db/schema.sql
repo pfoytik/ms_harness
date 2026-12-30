@@ -158,3 +158,30 @@ CREATE TABLE IF NOT EXISTS atlas_layers (
     importances_json TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_atlas_layers_run ON atlas_layers(run_id);
+
+CREATE TABLE IF NOT EXISTS campaigns (
+    campaign_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    config_json   TEXT NOT NULL,
+    created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS campaign_arms (
+    arm_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    campaign_id   INTEGER NOT NULL REFERENCES campaigns(campaign_id),
+    name          TEXT NOT NULL,
+    sweep_id      INTEGER NOT NULL UNIQUE REFERENCES sweeps(sweep_id),
+    quota         INTEGER NOT NULL,
+    sampler_type  TEXT NOT NULL,
+    sampler_json  TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'planned',
+    created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS scenario_arms (
+    scenario_id   INTEGER PRIMARY KEY REFERENCES scenarios(scenario_id),
+    arm_id        INTEGER NOT NULL REFERENCES campaign_arms(arm_id),
+    arm_name      TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_scenario_arms_arm ON scenario_arms(arm_id);

@@ -1,0 +1,55 @@
+{
+  "project": {
+    "name": "multi-arm-example"
+  },
+  "tool": {
+    "adapter": "ishigami",
+    "adapter_config": {
+      "a": 7.0,
+      "b": 0.1
+    }
+  },
+  "outputs": [
+    {"name": "y", "unit": "index"}
+  ],
+  "objective": {
+    "critical_metric": "y",
+    "critical_direction": "above",
+    "critical_threshold_quantile": 0.8,
+    "sme_context": "Demonstration only: the SME cannot state an absolute cutoff, so the critical set is provisional and based on the upper quintile of the LHS control arm.",
+    "criticality": {
+      "type": "quantile",
+      "metric": "y",
+      "direction": "above",
+      "quantile": 0.8,
+      "normalization": "percentile"
+    }
+  },
+  "arms": [
+    {
+      "name": "control_lhs",
+      "quota": 20,
+      "sampler": {"type": "lhs", "seed": 101}
+    },
+    {
+      "name": "high_x1",
+      "quota": 10,
+      "sampler": {
+        "type": "uniform",
+        "seed": 102,
+        "bounds": {"x1": [1.5, 3.14159]}
+      }
+    },
+    {
+      "name": "high_mean_x1_x3",
+      "quota": 10,
+      "sampler": {
+        "type": "uniform",
+        "seed": 103,
+        "constraints": [
+          {"inputs": ["x1", "x3"], "statistic": "mean", "op": ">", "value": 0.0}
+        ]
+      }
+    }
+  ]
+}

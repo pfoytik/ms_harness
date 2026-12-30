@@ -127,12 +127,41 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 | `sobol`  | Saltelli/Sobol' ensemble → variance-based sensitivity indices with bootstrap CIs |
 | `screen` | Morris (elementary effects) screening — which inputs are worth Sobol/PRIM |
 | `boundary` | Fit the critical/non-critical decision boundary (boosted-trees classifier + interpretable logistic boundary + uncertainty band); also runs automatically at the end of `run` |
+| `multi-arm` | Run quota-controlled parallel discovery arms (LHS control + constrained strata) against one domain |
 | `layer-atlas` | Sequential layer-conditioned boundary atlas — one boundary per layer, each fit inside the prior layers' OOF uncertainty zone (see [`docs/LAYER_ATLAS.md`](docs/LAYER_ATLAS.md)) |
 | `resume` | Re-run the pending/failed scenarios of an interrupted sweep, keeping their IDs |
 | `status` | Show DB summary and latest findings |
 | `chat`   | Open AI conversation about current results |
 | `new`    | Onboarding conversation to generate a new config (requires API key) |
 | `sme`    | Structured SME interview — brief → estimates → your answers → refined config + provenance sidecar (see [`docs/SME_INTERVIEW.md`](docs/SME_INTERVIEW.md)) |
+
+
+### Multi-arm campaigns
+
+When you have several plausible search regions, define them as `arms` instead of running unrelated one-off sweeps. Every arm gets its own reproducible seed and quota, runs through the same worker pool, and is tagged in `scenario_arms` so control and discovery data can be analyzed separately.
+
+```bash
+python harness.py multi-arm --config multi_arm.json --db multi_arm.db --workers 8
+python harness.py multi-arm --config multi_arm.json --db multi_arm.db --dry-run
+```
+
+```json
+"arms": [
+  {"name": "control_lhs", "quota": 500,
+   "sampler": {"type": "lhs", "seed": 101}},
+  {"name": "reverse_asymmetry", "quota": 150,
+   "sampler": {"type": "uniform", "seed": 102,
+               "bounds": {"exit_a": [0.6, 1.0], "exit_b": [0.0, 0.4]}}},
+  {"name": "compound_midlayer", "quota": 150,
+   "sampler": {"type": "uniform", "seed": 103,
+               "constraints": [{"inputs": ["link_14", "link_15", "link_16"],
+                                "statistic": "mean", "op": ">", "value": 0.55}]}}
+]
+```
+
+This is discovery infrastructure, not a source of unbiased prevalence estimates. Keep at least one LHS control arm, and do not pool targeted arms with the control when estimating untargeted frequencies or calibrating thresholds. Adaptive allocation is deliberately not part of this first version.
+
+A runnable generic example is `examples/multi_arm_ishigami.json`.
 
 The `boundary` command also fits at the end of every `run` (opt out with `--no-boundary`), stores each fit in the `boundary_models` table, and saves a decision-surface figure next to the DB as `<db-stem>.boundary.png`. See [`docs/BOUNDARY.md`](docs/BOUNDARY.md).
 
@@ -296,6 +325,39 @@ The config describes everything the harness needs to know about the tool and the
 | `sme_context` | string | Expert knowledge, placed in the AI's system preamble (see [How the AI Helps](#how-the-ai-helps)) |
 
 **The critical threshold is fixed for the whole campaign.** If `critical_threshold` is set, it is used directly. Otherwise the threshold is `critical_threshold_quantile` of the **first LHS sweep**, and later targeted sweeps cannot move it. Targeted sweeps sample deliberately unrepresentative regions; recomputing the quantile from pooled data would make the definition of "critical" drift from sweep to sweep. The results table states the rule in metric units, e.g. `overall_system_resilience ≤ 25.5; q0.5 of initial LHS sweep 1`.
+
+**Generic criticality rules.** If no single metric/threshold can be stated, add `objective.criticality`. The existing `critical_metric` remains required as the primary analysis axis, but the generic rule supplies the critical/non-critical mask. Examples:
+
+```json
+"criticality": {
+  "type": "quantile",
+  "metric": "unserved_load_mwh",
+  "direction": "above",
+  "quantile": 0.95,
+  "normalization": "percentile"
+}
+```
+
+or, when the SME knows X is the dominant harm but cannot state a cutoff:
+
+```json
+"criticality": {
+  "type": "relative_argmax",
+  "target": "fatalities",
+  "metrics": [
+    {"id": "fatalities", "direction": "above"},
+    {"id": "hospitalizations", "direction": "above"},
+    {"id": "economic_loss", "direction": "above"}
+  ],
+  "normalization": "percentile",
+  "margin": 0.1,
+  "minimum_severity": 0.8
+}
+```
+
+Other supported rule types are `rules` (all/any absolute comparisons) and `weighted_composite` (weighted normalized harm with either `threshold` or `quantile`). Normalization can be `percentile`, `range`, `zscore`, or `raw`; `percentile` is the safest default when output units differ. `minimum_severity` prevents a tiny scenario from being called critical merely because it is the least-bad of several small harms.
+
+These definitions are provisional decision rules, not ground truth. SMEs should review scenarios near the boundary, and the threshold/weights should be reported with every result.
 
 **Element potential options:**
 

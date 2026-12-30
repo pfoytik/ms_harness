@@ -69,14 +69,6 @@ def run_batch(config: dict, scenarios: list[dict], sweep_id: int, db_path: str,
     Returns number of successfully completed scenarios.
     """
     adapter_name   = config["tool"]["adapter"]
-    adapter_config = config["tool"]["adapter_config"]
-    sampler_path   = adapter_config.get("sampler_path", "")  # "" = adapter default
-    n_samples      = adapter_config.get("n_samples_per_run", 1000)
-
-    tools_dir  = Path(__file__).parent.parent / "tools" / adapter_name
-    runner_sh  = str(tools_dir / "run_model.sh")
-
-    input_proc, output_proc = _load_adapter(adapter_name)
 
     workers = max(1, int(workers))
     lock = _lock_db(db_path)  # released when this function returns or the process dies
@@ -87,6 +79,38 @@ def run_batch(config: dict, scenarios: list[dict], sweep_id: int, db_path: str,
     if scenario_ids is None:
         scenario_ids = create_scenarios(db_path, sweep_id, scenarios)
     elif len(scenario_ids) != len(scenarios):
+        raise ValueError("scenario_ids must align 1:1 with scenarios")
+
+    try:
+        return _execute_scenarios(config, scenarios, scenario_ids, db_path,
+                                  workers=workers, timeout=timeout,
+                                  keep_workdirs=keep_workdirs)
+    finally:
+        lock.close()
+
+
+def execute_scenarios(config: dict, scenarios: list[dict], scenario_ids: list[int],
+                      db_path: str, workers: int = 1, timeout: int = 120,
+                      keep_workdirs: bool = False) -> int:
+    """Execute pre-created scenario rows. Caller owns any DB-wide lock."""
+    return _execute_scenarios(config, scenarios, scenario_ids, db_path,
+                              workers=workers, timeout=timeout, keep_workdirs=keep_workdirs)
+
+
+def _execute_scenarios(config: dict, scenarios: list[dict], scenario_ids: list[int],
+                       db_path: str, workers: int, timeout: int,
+                       keep_workdirs: bool) -> int:
+    adapter_name   = config["tool"]["adapter"]
+    adapter_config = config["tool"]["adapter_config"]
+    sampler_path   = adapter_config.get("sampler_path", "")  # "" = adapter default
+    n_samples      = adapter_config.get("n_samples_per_run", 1000)
+
+    tools_dir  = Path(__file__).parent.parent / "tools" / adapter_name
+    runner_sh  = str(tools_dir / "run_model.sh")
+
+    input_proc, output_proc = _load_adapter(adapter_name)
+
+    if len(scenario_ids) != len(scenarios):
         raise ValueError("scenario_ids must align 1:1 with scenarios")
 
     def run_one(i: int):

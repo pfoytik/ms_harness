@@ -1375,5 +1375,37 @@ def layer_atlas(config, db, lhs_only, figure, no_figure, band, no_save, cumulati
         console.print(f"[green]figure[/green] -> {result['figure']}")
 
 
+@cli.command("multi-arm")
+@click.option("--config", required=True, help="Path to harness_config.json with an 'arms' list")
+@click.option("--db", required=True, help="SQLite DB to create/extend; a bare filename is looked up in db/")
+@click.option("--workers", default=None, type=int, help="Parallel scenario workers (default: min(16, cpu_count))")
+@click.option("--timeout", default=120, show_default=True, help="Per-scenario wall-clock limit in seconds")
+@click.option("--keep-workdirs", is_flag=True, help="Keep per-scenario directories instead of deleting them")
+@click.option("--dry-run", is_flag=True, help="Validate and print the arm plan without creating or running scenarios")
+def multi_arm(config, db, workers, timeout, keep_workdirs, dry_run):
+    """Run several quota-controlled search arms in one campaign.
+
+    Each arm is a reproducible sampler over the same input domain. Arms can mix
+    an unbiased LHS control with constrained discovery strata such as
+    'reverse asymmetry' or 'compound mid-layer elevation'. Scenario rows are
+    tagged by arm in the campaign tables for later validation and comparison.
+    """
+    from core import arms as arms_mod
+    db = _resolve_db(db)
+    cfg = _load_config(config)
+    if not dry_run:
+        result = runner.smoke_test(cfg)
+        if not result["ok"]:
+            console.print(f"[red]Smoke test failed:[/red] {result.get('error')}")
+            sys.exit(1)
+    try:
+        arms_mod.run_multi_arm(cfg, db, workers or min(16, os.cpu_count() or 4),
+                               timeout=timeout, keep_workdirs=keep_workdirs,
+                               dry_run=dry_run)
+    except ValueError as exc:
+        console.print(f"[red]multi-arm:[/red] {exc}")
+        sys.exit(1)
+
+
 if __name__ == "__main__":
     cli()

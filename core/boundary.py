@@ -101,9 +101,12 @@ def _labels(config, db_path, y, valid, out_map):
     """Critical labels: y >= tau, plus any run matching objective.critical_also
     (same rule as core.analyzer, so PRIM and the boundary agree)."""
     tau, tau_source = resolve_tau(config, db_path, y)
-    forced, _ = critical_also_mask(config, valid, out_map)
-    y_bin = ((y >= tau) | forced).astype(int)
-    n_forced_only = int((forced & ~(y >= tau)).sum())
+    forced, _ = critical_also_mask(config, valid, out_map, db_path)
+    if config.get("objective", {}).get("criticality"):
+        y_bin = forced.astype(int)
+    else:
+        y_bin = ((y >= tau) | forced).astype(int)
+    n_forced_only = int((forced & ~(y >= tau)).sum()) if not config.get("objective", {}).get("criticality") else int(forced.sum())
     return tau, tau_source, y_bin, n_forced_only
 
 
