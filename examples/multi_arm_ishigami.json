@@ -10,13 +10,17 @@
     }
   },
   "outputs": [
-    {"name": "y", "unit": "index"}
+    {
+      "name": "y",
+      "unit": "index"
+    }
   ],
   "objective": {
     "critical_metric": "y",
     "critical_direction": "above",
     "critical_threshold_quantile": 0.8,
     "sme_context": "Demonstration only: the SME cannot state an absolute cutoff, so the critical set is provisional and based on the upper quintile of the LHS control arm.",
+    "element_potential": "likelihood",
     "criticality": {
       "type": "quantile",
       "metric": "y",
@@ -25,11 +29,25 @@
       "normalization": "percentile"
     }
   },
+  "sampling": {
+    "min_box_support": 5,
+    "alpha": 0.05,
+    "lambda_schedule": [
+      [
+        1.0,
+        0.0
+      ]
+    ]
+  },
   "arms": [
     {
       "name": "control_lhs",
       "quota": 20,
-      "sampler": {"type": "lhs", "seed": 101}
+      "sampler": {
+        "type": "lhs",
+        "seed": 101
+      },
+      "kind": "control"
     },
     {
       "name": "high_x1",
@@ -37,7 +55,12 @@
       "sampler": {
         "type": "uniform",
         "seed": 102,
-        "bounds": {"x1": [1.5, 3.14159]}
+        "bounds": {
+          "x1": [
+            1.5,
+            3.14159
+          ]
+        }
       }
     },
     {
@@ -47,7 +70,15 @@
         "type": "uniform",
         "seed": 103,
         "constraints": [
-          {"inputs": ["x1", "x3"], "statistic": "mean", "op": ">", "value": 0.0}
+          {
+            "inputs": [
+              "x1",
+              "x3"
+            ],
+            "statistic": "mean",
+            "op": ">",
+            "value": 0.0
+          }
         ]
       }
     }

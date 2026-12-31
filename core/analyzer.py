@@ -325,13 +325,15 @@ def analyze(sweep_id: int, db_path: str, config: dict,
 
     Returns a findings report dict suitable for display and DB storage.
     """
-    potential_type = config["objective"]["element_potential"]
-    tau_q          = config["objective"]["critical_threshold_quantile"]
-    metric         = config["objective"]["critical_metric"]
-    direction      = config["objective"]["critical_direction"]  # 'below' or 'above'
-    n_min          = min_support if min_support is not None else config["sampling"].get("min_box_support", 30)
+    obj            = config.get("objective", {})
+    sampling       = config.get("sampling", {}) or {}
+    potential_type = obj.get("element_potential", "likelihood")
+    tau_q          = obj.get("critical_threshold_quantile", 0.5)
+    metric         = obj["critical_metric"]
+    direction      = obj.get("critical_direction", "above")  # 'below' or 'above'
+    n_min          = min_support if min_support is not None else sampling.get("min_box_support", 30)
     n_min          = max(5, n_min)
-    alpha          = config["sampling"].get("alpha", 0.05)
+    alpha          = sampling.get("alpha", 0.05)
 
     # Load data
     if use_all_data:

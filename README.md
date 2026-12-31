@@ -127,7 +127,7 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 | `sobol`  | Saltelli/Sobol' ensemble → variance-based sensitivity indices with bootstrap CIs |
 | `screen` | Morris (elementary effects) screening — which inputs are worth Sobol/PRIM |
 | `boundary` | Fit the critical/non-critical decision boundary (boosted-trees classifier + interpretable logistic boundary + uncertainty band); also runs automatically at the end of `run` |
-| `multi-arm` | Run quota-controlled parallel discovery arms (LHS control + constrained strata) against one domain |
+| `multi-arm` | Run quota-controlled parallel discovery arms (LHS control + constrained strata), optionally over multiple adaptive rounds |
 | `layer-atlas` | Sequential layer-conditioned boundary atlas — one boundary per layer, each fit inside the prior layers' OOF uncertainty zone (see [`docs/LAYER_ATLAS.md`](docs/LAYER_ATLAS.md)) |
 | `resume` | Re-run the pending/failed scenarios of an interrupted sweep, keeping their IDs |
 | `status` | Show DB summary and latest findings |
@@ -138,11 +138,13 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 
 ### Multi-arm campaigns
 
-When you have several plausible search regions, define them as `arms` instead of running unrelated one-off sweeps. Every arm gets its own reproducible seed and quota, runs through the same worker pool, and is tagged in `scenario_arms` so control and discovery data can be analyzed separately.
+When you have several plausible search regions, define them as `arms` instead of running unrelated one-off sweeps. Every arm gets its own reproducible seed and quota, runs through the same worker pool, and is tagged in `scenario_arms` so control and discovery data can be analyzed separately. After execution, each arm is analyzed separately and its PRIM/critical-scenario findings are stored in the same DB; use `--no-analyze` to skip this step.
 
 ```bash
 python harness.py multi-arm --config multi_arm.json --db multi_arm.db --workers 8
 python harness.py multi-arm --config multi_arm.json --db multi_arm.db --dry-run
+python harness.py multi-arm --config multi_arm.json --db multi_arm.db --no-analyze
+python harness.py multi-arm --config multi_arm.json --db multi_arm.db --rounds 3
 ```
 
 ```json
@@ -159,9 +161,32 @@ python harness.py multi-arm --config multi_arm.json --db multi_arm.db --dry-run
 ]
 ```
 
-This is discovery infrastructure, not a source of unbiased prevalence estimates. Keep at least one LHS control arm, and do not pool targeted arms with the control when estimating untargeted frequencies or calibrating thresholds. Adaptive allocation is deliberately not part of this first version.
+Per-arm analysis stores `findings` and `critical_scenarios` entries with the arm's sweep ID, so later runs can query which scenarios came from which arm. Arms are analyzed separately rather than pooled: pooling targeted strata into the control would bias prevalence estimates. If an arm has fewer than five complete scenarios, analysis is skipped for that arm; the execution summary still reports its results.
 
-A runnable generic example is `examples/multi_arm_ishigami.json`.
+#### Iterative multi-arm
+
+Set `"multi_arm": {"rounds": 3}` in the config, or pass `--rounds 3`, to enable an adaptive outer loop. Round 1 runs the configured arms. After each round, fresh copies of arms marked `"kind": "control"` (or arms whose name contains `"control"`) are spawned with new seeds, then the analyzer proposes up to `max_children` child arms from the strongest PRIM boxes. The child quota defaults to half the parent quota (minimum 5), and every child records its parent and rationale in `campaign_arms`.
+
+```json
+"multi_arm": {
+  "rounds": 3,
+  "adaptive": {
+    "max_children": 2,
+    "child_quota": 30,
+    "min_critical": 3,
+    "min_box_support": 10,
+    "include_controls": true,
+    "fallback_exploration": true,
+    "fallback_quota": 20
+  }
+}
+```
+
+Adaptive children are generated from the previous round's findings; they are deliberately not pooled with the control. `campaign.max_scenarios` remains a hard cap across rounds. Use at least one true LHS control arm and keep it in every round for calibration. Adaptation is deterministic and uses no LLM tokens.
+
+This is discovery infrastructure, not a source of unbiased prevalence estimates. Keep at least one LHS control arm, and do not pool targeted arms with the control when estimating untargeted frequencies or calibrating thresholds. Adaptive rounds improve search efficiency; they do not make the targeted arms statistically untargeted.
+
+A runnable generic example is `examples/multi_arm_ishigami.json`. The iterative mode is deterministic and local; AI-proposed arms are not yet part of this path.
 
 The `boundary` command also fits at the end of every `run` (opt out with `--no-boundary`), stores each fit in the `boundary_models` table, and saves a decision-surface figure next to the DB as `<db-stem>.boundary.png`. See [`docs/BOUNDARY.md`](docs/BOUNDARY.md).
 

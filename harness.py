@@ -120,10 +120,12 @@ def _print_findings(report: dict) -> None:
     t.add_column("Metric", style="dim")
     t.add_column("Value")
     t.add_row("Scenarios analyzed",  str(report["n_scenarios"]))
-    if "tau_raw" in report:
+    if "tau_raw" in report and not str(report.get("tau_source", "")).startswith("objective.criticality"):
         op = "≤" if report.get("direction") == "below" else "≥"
         t.add_row("Critical",        f"{report['n_critical']}  ({report['metric']} {op} "
                                      f"{report['tau_raw']:.1f}; {report['tau_source']})")
+    elif str(report.get("tau_source", "")).startswith("objective.criticality"):
+        t.add_row("Critical",        f"{report['n_critical']}  ({report['tau_source']})")
     else:  # findings saved before tau_raw existed
         t.add_row("Critical (τ)",    f"{report['n_critical']}  (τ = {report['tau']:.1f})")
     if "lambda1" in report:
@@ -1382,13 +1384,26 @@ def layer_atlas(config, db, lhs_only, figure, no_figure, band, no_save, cumulati
 @click.option("--timeout", default=120, show_default=True, help="Per-scenario wall-clock limit in seconds")
 @click.option("--keep-workdirs", is_flag=True, help="Keep per-scenario directories instead of deleting them")
 @click.option("--dry-run", is_flag=True, help="Validate and print the arm plan without creating or running scenarios")
-def multi_arm(config, db, workers, timeout, keep_workdirs, dry_run):
+@click.option("--rounds", type=int, default=None,
+              help="Total iterative rounds (overrides multi_arm.rounds in config; default: 1)")
+@click.option("--analyze/--no-analyze", default=True, show_default=True,
+              help="Analyze each completed arm and store findings in the campaign DB")
+@click.option("--lambda1", default=1.0, show_default=True, help="Severity weight for Z scoring")
+@click.option("--lambda2", default=0.0, show_default=True, help="Surprise weight for Z scoring")
+def multi_arm(config, db, workers, timeout, keep_workdirs, dry_run, rounds, analyze, lambda1, lambda2):
     """Run several quota-controlled search arms in one campaign.
 
     Each arm is a reproducible sampler over the same input domain. Arms can mix
     an unbiased LHS control with constrained discovery strata such as
     'reverse asymmetry' or 'compound mid-layer elevation'. Scenario rows are
     tagged by arm in the campaign tables for later validation and comparison.
+
+    By default, each completed arm is analyzed separately and its findings are
+    stored in the campaign DB. Use --no-analyze to only generate scenarios.
+
+    Set multi_arm.rounds in the config or pass --rounds N to enable iterative
+    mode. Later rounds retain fresh control replicates and may spawn adaptive
+    child arms from promising PRIM boxes found in the previous round.
     """
     from core import arms as arms_mod
     db = _resolve_db(db)
@@ -1399,9 +1414,18 @@ def multi_arm(config, db, workers, timeout, keep_workdirs, dry_run):
             console.print(f"[red]Smoke test failed:[/red] {result.get('error')}")
             sys.exit(1)
     try:
-        arms_mod.run_multi_arm(cfg, db, workers or min(16, os.cpu_count() or 4),
-                               timeout=timeout, keep_workdirs=keep_workdirs,
-                               dry_run=dry_run)
+        result = arms_mod.run_multi_arm(cfg, db, workers or min(16, os.cpu_count() or 4),
+                                         timeout=timeout, keep_workdirs=keep_workdirs,
+                                         dry_run=dry_run, analyze=analyze,
+                                         lambda1=lambda1, lambda2=lambda2, rounds=rounds)
+        if not dry_run and analyze:
+            for report in (result or {}).get("analysis_reports", []):
+                console.print()
+                if "error" in report:
+                    console.print(f"[yellow]Analysis skipped for {report.get('arm_name', '?')}:[/yellow] {report['error']}")
+                    continue
+                console.print(f"[bold cyan]Analysis — arm {report.get('arm_name')}[/bold cyan]")
+                _print_findings(report)
     except ValueError as exc:
         console.print(f"[red]multi-arm:[/red] {exc}")
         sys.exit(1)

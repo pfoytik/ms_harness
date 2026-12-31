@@ -1,0 +1,227 @@
+{
+  "project": {
+    "name": "Bayesian Attack Network \u2014 net_local_02 multi-arm campaign",
+    "created": "2026-12-30",
+    "description": "Bounded log-odds multi-arm campaign: LHS control plus exit-band and mid-ladder targeted arms, with deterministic PRIM-based adaptive rounds."
+  },
+  "tool": {
+    "name": "Bayesian Attack Network Sampler",
+    "version": "1.0",
+    "domain": "cybersecurity resilience",
+    "description": "Monte Carlo sampling of a Bayesian network representing attack paths through a cyber-physical system. Each node is an attack step; edge probabilities determine how likely an attacker traverses each path. Overall System Resilience measures the fraction of runs where the attacker fails to reach any exit node.",
+    "adapter": "bayes_sampler",
+    "adapter_config": {
+      "network_template": "tools/bayes_sampler/nets/net_local_02.json",
+      "n_samples_per_run": 1000,
+      "perturbation": {
+        "mode": "log_odds_shift",
+        "enabled": true,
+        "max_abs_logit": 1.0
+      }
+    }
+  },
+  "inputs": {
+    "discovery": "dynamic",
+    "description": "Each input is a shared additive log-odds shift for one node, applied to the existing CPT. Zero reproduces the original network.",
+    "range": [
+      -1.0,
+      1.0
+    ],
+    "nominal": 0.0,
+    "sme_notes": "Bounded-realism run: the nominal CPT is preserved and scenario inputs perturb node-level compromise odds. Entry nodes and exits remain lower/higher according to the original CPT rather than being sampled uniformly."
+  },
+  "outputs": [
+    {
+      "id": "overall_system_resilience",
+      "description": "Percentage of Monte Carlo runs where no exit node was compromised (0=attacker always wins, 100=defender always wins)",
+      "type": "float",
+      "range": [
+        0,
+        100
+      ],
+      "higher_is_better": true
+    }
+  ],
+  "objective": {
+    "critical_metric": "overall_system_resilience",
+    "critical_direction": "below",
+    "critical_threshold_quantile": 0.5,
+    "surprise_definition": "Critical attacker success: overall resilience <= 25%, i.e. attacker succeeds in >=75% of Monte Carlo runs.",
+    "element_potential": "paths_to_exit",
+    "sme_context": "Large degradation of segments closer to end nodes is more likely to cause critical scenarios. This run uses bounded perturbations of the original conditional probabilities rather than independent uniform node probabilities.",
+    "critical_threshold": 25.0,
+    "noise_metric": "resilience_noise_var"
+  },
+  "sampling": {
+    "initial_n": 200,
+    "sweep_budget": 1000,
+    "min_box_support": 30,
+    "alpha": 0.05,
+    "followup_fraction": 0.4,
+    "lambda_schedule": [
+      [
+        1.0,
+        0.0
+      ],
+      [
+        0.5,
+        1.0
+      ],
+      [
+        0.25,
+        1.5
+      ]
+    ]
+  },
+  "campaign": {
+    "max_scenarios": 1800
+  },
+  "multi_arm": {
+    "rounds": 3,
+    "control_arms": [
+      "control_lhs"
+    ],
+    "adaptive": {
+      "enabled": true,
+      "max_children": 2,
+      "child_quota": 100,
+      "min_critical": 5,
+      "min_box_support": 20,
+      "min_width_fraction": 0.05,
+      "include_controls": false,
+      "fallback_exploration": false
+    }
+  },
+  "arms": [
+    {
+      "name": "control_lhs",
+      "quota": 220,
+      "kind": "control",
+      "sampler": {
+        "type": "lhs",
+        "seed": 20261230
+      },
+      "rationale": "Untargeted LHS calibration arm; fresh replicates are spawned in later rounds."
+    },
+    {
+      "name": "exits_band",
+      "quota": 180,
+      "kind": "discovery",
+      "sampler": {
+        "type": "uniform",
+        "seed": 20261231,
+        "bounds": {
+          "33": [
+            0.25,
+            1.0
+          ],
+          "34": [
+            0.25,
+            1.0
+          ]
+        }
+      },
+      "rationale": "Samples the known contested joint-exit band from the exit-band study."
+    },
+    {
+      "name": "mid_ladder_high",
+      "quota": 180,
+      "kind": "discovery",
+      "sampler": {
+        "type": "uniform",
+        "seed": 20261232,
+        "bounds": {
+          "10": [
+            0.1,
+            1.0
+          ],
+          "11": [
+            0.1,
+            1.0
+          ],
+          "12": [
+            0.1,
+            1.0
+          ],
+          "13": [
+            0.1,
+            1.0
+          ]
+        }
+      },
+      "rationale": "Samples positive log-odds shifts on mid-ladder nodes 10-13."
+    },
+    {
+      "name": "exit_mid_combo",
+      "quota": 180,
+      "kind": "discovery",
+      "sampler": {
+        "type": "uniform",
+        "seed": 20261233,
+        "bounds": {
+          "33": [
+            0.25,
+            1.0
+          ],
+          "34": [
+            0.25,
+            1.0
+          ],
+          "10": [
+            0.1,
+            1.0
+          ],
+          "11": [
+            0.1,
+            1.0
+          ],
+          "12": [
+            0.1,
+            1.0
+          ],
+          "13": [
+            0.1,
+            1.0
+          ]
+        }
+      },
+      "rationale": "Samples the joint exit-band \u00d7 elevated mid-ladder region."
+    },
+    {
+      "name": "low_exit_surprise",
+      "quota": 180,
+      "kind": "discovery",
+      "sampler": {
+        "type": "uniform",
+        "seed": 20261234,
+        "bounds": {
+          "33": [
+            0.25,
+            0.5
+          ],
+          "34": [
+            0.25,
+            0.5
+          ],
+          "10": [
+            0.5,
+            1.0
+          ],
+          "11": [
+            0.5,
+            1.0
+          ],
+          "12": [
+            0.5,
+            1.0
+          ],
+          "13": [
+            0.5,
+            1.0
+          ]
+        }
+      },
+      "rationale": "Targets low-edge exit-band scenarios with strong mid-ladder elevation: the residual surprise hypothesis."
+    }
+  ]
+}
