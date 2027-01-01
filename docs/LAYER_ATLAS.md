@@ -57,6 +57,33 @@ Layers are resolved in this order:
 2. Else auto from the network's topological depth (sinks first) — layer names
    are `depth-dN`, which is only as interpretable as your network.
 
+## Resampling the uncertainty zone (`atlas-resample`)
+
+Once the atlas has found the residual uncertainty zone, `harness.py atlas-resample`
+pulls *new* scenarios from that zone instead of sampling blindly. It refits the
+atlas (LHS-only by default), picks a target layer — the deepest fitted layer
+unless `--target` says otherwise — anchors new points to real runs that remain
+uncertain through that layer, jitters them within input ranges, and keeps only
+candidates every layer up to the target still scores inside the band.
+
+```bash
+.venv/bin/python harness.py atlas-resample --config <config.json> --db <db> \
+  --n 400 --lhs-only --target last --seed 1            # dry run
+.venv/bin/python harness.py atlas-resample --config <config.json> --db <db> \
+  --n 400 --lhs-only --target last --seed 1 --execute  # create atlas_targeted sweep
+```
+
+Options: `--lhs-only/--all-sweeps`, `--band LO HI`, `--cumulative/--separate`,
+`--target last|<layer-number>|<layer-name>`, `--seed` (scenario sampling), `--fit-seed` (atlas CV/model seed), `--perturb` (anchor jitter as a
+fraction of each input's range), `--max-attempts`, `--execute`, `--workers`,
+`--timeout`. Without `--execute` it only prints the plan.
+
+This is a **biased targeted sweep** by design: it is for fleshing out the finer
+critical-boundary region found by the unbiased baseline, not for replacing it.
+The generated sweep is stored with type `atlas_targeted` and notes containing
+the sampling plan; compare it against the LHS baseline (`--lhs-only` elsewhere),
+never by pooling it into the baseline numbers.
+
 ## Cumulative layers
 
 By default each layer sees only its own inputs. An input that matters only in

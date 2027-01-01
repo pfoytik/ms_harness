@@ -102,16 +102,38 @@ def resolve_layers(config, params):
 
 # ── core fit ──────────────────────────────────────────────────────────────────
 
-def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
-              seed=12345, save=True, figure_path=None, layers_override=None,
-              cumulative=None):
-    """Fit the layer atlas. Returns a result dict (also saved if save=True).
+def _prepare_atlas(db_path, config, *, lhs_only=False, layers_override=None,
+                   cumulative=None):
+    obj = config["objective"]
+    metric, direction = obj["critical_metric"], obj["critical_direction"]
+    scope, in_rows, out_rows = _load_matrix(db_path, lhs_only)
+    params, X_raw, y_raw, valid, out_map = _pivot(in_rows, out_rows, metric)
+    X, binarized = binarize_inputs(config, params, X_raw.copy())
+    if cumulative is None:
+        cumulative = bool((config.get("boundary_atlas") or {}).get("cumulative", False))
+    y = ((100.0 - y_raw) if direction == "below" else y_raw)
+    tau, tau_source, y_bin, _ = _labels(config, db_path, y, valid, out_map)
+    if len(y_bin) < 100:
+        raise AtlasError(f"only {len(y_bin)} complete scenarios; atlas needs >= 100")
 
-    cumulative (default: boundary_atlas.cumulative, else False): layer k is fit
-    on its own inputs PLUS every earlier layer's inputs, still only inside the
-    zone the earlier layers left uncertain. Without it each layer sees only its
-    own inputs, so an effect that depends on an earlier layer looks weak or
-    vanishes."""
+    layers = layers_override or resolve_layers(config, params)
+    params_set = set(params)
+    layers = [(n, [m for m in ms if m in params_set]) for n, ms in layers]
+    layers = [(n, ms) for n, ms in layers if ms]
+    if len(layers) < 2:
+        raise AtlasError("fewer than two non-empty layers after matching to DB parameters")
+
+    bin_spec = {str(k): float(v) for k, v in ((config.get("analysis") or {}).get("binary_inputs") or {}).items()}
+    return {
+        "scope": scope, "metric": metric, "direction": direction,
+        "tau": tau, "tau_source": tau_source, "y_bin": y_bin,
+        "params": params, "X": X, "X_raw": X_raw, "binarized": binarized,
+        "bin_spec": bin_spec, "layers": layers, "cumulative": cumulative,
+        "lhs_only": bool(lhs_only),
+    }
+
+
+def _fit_layers(prep, *, band, cv_folds, seed):
     try:
         from sklearn.ensemble import HistGradientBoostingClassifier
         from sklearn.inspection import permutation_importance
@@ -121,39 +143,22 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
     except ImportError as e:
         raise AtlasError("atlas requires scikit-learn") from e
 
-    obj = config["objective"]
-    metric, direction = obj["critical_metric"], obj["critical_direction"]
-    scope, in_rows, out_rows = _load_matrix(db_path, lhs_only)
-    params, X, y_raw, valid, out_map = _pivot(in_rows, out_rows, metric)
-    X, binarized = binarize_inputs(config, params, X)
-    if cumulative is None:
-        cumulative = bool((config.get("boundary_atlas") or {}).get("cumulative", False))
-    y = ((100.0 - y_raw) if direction == "below" else y_raw)
-    tau, tau_source, y_bin, _ = _labels(config, db_path, y, valid, out_map)
-    if len(y_bin) < 100:
-        raise AtlasError(f"only {len(y_bin)} complete scenarios; atlas needs >= 100")
-
-    layers = layers_override or resolve_layers(config, params)
+    params = prep["params"]; X = prep["X"]; y_bin = prep["y_bin"]
     idx = {p: i for i, p in enumerate(params)}
-    params_set = set(params)
-    layers = [(n, [m for m in ms if m in params_set]) for n, ms in layers]
-    layers = [(n, ms) for n, ms in layers if ms]
-    if len(layers) < 2:
-        raise AtlasError("fewer than two non-empty layers after matching to DB parameters")
-
     lo, hi = band
     zone = np.ones(len(y_bin), dtype=bool)
-    results, truncated = [], None
-    prior = []  # inputs of the earlier layers, used only when cumulative
-    for k, (name, members) in enumerate(layers, 1):
-        feats = [m for m in prior if m not in members] + members if cumulative else members
+    fits, truncated = [], None
+    prior = []
+    for k, (name, members) in enumerate(prep["layers"], 1):
+        feats = ([m for m in prior if m not in members] + members) if prep["cumulative"] else members
         prior = prior + [m for m in members if m not in prior]
         fi = [idx[m] for m in feats]
         base = np.where(zone)[0]
         Xs, ys = X[np.ix_(base, fi)], y_bin[base]
         n_pos = int(ys.sum())
         if len(ys) < MIN_ZONE or n_pos < MIN_POS or (len(ys) - n_pos) < MIN_POS:
-            truncated = f"layer {k} ({name}): zone too small (n={len(ys)}, positives={n_pos}); remaining layers skipped"
+            truncated = (f"layer {k} ({name}): zone too small (n={len(ys)}, "
+                         f"positives={n_pos}); remaining layers skipped")
             break
         n_splits = int(min(cv_folds, n_pos, len(ys) - n_pos))
         skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
@@ -167,7 +172,6 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
         imp_map = dict(sorted(zip(feats, imp.tolist()), key=lambda kv: kv[1], reverse=True))
         top2 = list(imp_map)[:2]
         if len(feats) > len(members):
-            # this layer's strongest input, paired with the strongest other input
             own = next(n for n in imp_map if n in members)
             top2 = [own, next(n for n in imp_map if n != own)]
         uncertain = float(np.mean((oof >= lo) & (oof <= hi)))
@@ -183,12 +187,36 @@ def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
             "uncertain_share": uncertain,
             "top2": top2, "importances": imp_map, "cv_folds": n_splits,
         }
-        results.append((rec, model, base, fi))
-        # advance the zone with this layer's OOF predictions
         nz = (oof >= lo) & (oof <= hi)
         new_zone = np.zeros(len(y_bin), dtype=bool)
         new_zone[base[nz]] = True
+        zone_after = np.where(new_zone)[0]
+        fits.append({"rec": rec, "model": model, "fi": fi, "feats": feats,
+                     "base": base, "oof": oof, "zone_after": zone_after})
         zone = new_zone
+    return fits, truncated
+
+
+def run_atlas(db_path, config, *, lhs_only=False, band=DEFAULT_BAND, cv_folds=5,
+              seed=12345, save=True, figure_path=None, layers_override=None,
+              cumulative=None):
+    """Fit the layer atlas. Returns a result dict (also saved if save=True).
+
+    cumulative (default: boundary_atlas.cumulative, else False): layer k is fit
+    on its own inputs PLUS every earlier layer's inputs, still only inside the
+    zone the earlier layers left uncertain. Without it each layer sees only its
+    own inputs, so an effect that depends on an earlier layer looks weak or
+    vanishes."""
+    prep = _prepare_atlas(db_path, config, lhs_only=lhs_only,
+                          layers_override=layers_override, cumulative=cumulative)
+    lo, hi = band
+    fits, truncated = _fit_layers(prep, band=band, cv_folds=cv_folds, seed=seed)
+    results = [(f["rec"], f["model"], f["base"], f["fi"]) for f in fits]
+    X = prep["X"]; params = prep["params"]; y_bin = prep["y_bin"]
+    metric = prep["metric"]; tau = prep["tau"]; tau_source = prep["tau_source"]
+    scope = prep["scope"]; binarized = prep["binarized"]; direction = prep["direction"]
+    cumulative = prep["cumulative"]
+
 
     result = {
         "scope": scope, "metric": metric, "direction": direction,
@@ -227,6 +255,154 @@ def atlas_for_humans(result):
                  "list, do not compare AUCs across layers.")
     return "\n".join(lines)
 
+
+
+def _select_target_fit(fits, target):
+    if target is None:
+        target = "last"
+    t = str(target).strip().lower()
+    if t in {"last", "last_layer", "deepest", "finest"}:
+        idx = len(fits) - 1
+    elif t.isdigit():
+        idx = int(t) - 1
+    else:
+        matches = [i for i, f in enumerate(fits)
+                   if f["rec"]["name"].lower() == t or f"l{f['rec']['layer_index']}" == t]
+        if len(matches) != 1:
+            names = ", ".join(f["rec"]["name"] for f in fits)
+            raise AtlasError(f"target layer {target!r} not found; available layers: {names}")
+        idx = matches[0]
+    if idx < 0 or idx >= len(fits):
+        raise AtlasError(f"target layer index {target!r} out of range (fitted layers: {len(fits)})")
+    return idx, fits[idx]
+
+
+def plan_atlas_resample(db_path, config, input_specs, *, lhs_only=True, n=200,
+                        band=DEFAULT_BAND, seed=None, cumulative=None,
+                        layers_override=None, target="last", perturb=0.08,
+                        max_attempts=0, fit_seed=12345):
+    """Generate scenarios inside the atlas's residual uncertainty zone.
+
+    Strategy: refit the atlas (usually on the unbiased LHS baseline), choose a
+    target layer (default: deepest layer that fitted), anchor candidates to real
+    runs that remain uncertain after the prior layers, jitter them, and keep only
+    candidates that every layer up to the target also scores as uncertain.
+
+    Returns {"scenarios": [...], "meta": {...}}. Scenarios are raw input values
+    in the same format the harness emits elsewhere; nothing is written to the DB.
+    """
+    if int(n) <= 0:
+        raise AtlasError("n must be > 0")
+    prep = _prepare_atlas(db_path, config, lhs_only=lhs_only,
+                          layers_override=layers_override, cumulative=cumulative)
+    lo, hi = band
+    fit_seed = int(fit_seed)
+    fits, truncated = _fit_layers(prep, band=band, cv_folds=5, seed=fit_seed)
+    if not fits:
+        raise AtlasError("no atlas layers could be fit; nothing to resample")
+
+    t_idx, target_fit = _select_target_fit(fits, target)
+    post = target_fit["zone_after"]
+    anchors = post if len(post) >= 10 else target_fit["base"]
+    if len(anchors) == 0:
+        anchors = np.arange(len(prep["y_bin"]))
+
+    params = prep["params"]
+    d = len(params)
+    spec = {str(s["id"]): (float(s["range"][0]), float(s["range"][1])) for s in input_specs}
+    missing = [p for p in params if p not in spec]
+    if missing:
+        raise AtlasError(f"input specs missing parameters present in DB: {', '.join(missing[:8])}")
+    lo_rng = np.array([spec[p][0] for p in params], dtype=float)
+    hi_rng = np.array([spec[p][1] for p in params], dtype=float)
+    ranges = hi_rng - lo_rng
+
+    X_raw = prep["X_raw"]
+    anchor_mat = X_raw[anchors]
+    anchor_y = prep["y_bin"][anchors]
+    rng = np.random.default_rng(seed)
+    sigma = np.where(ranges > 0,
+                     np.maximum(float(perturb) * ranges, 1e-6),
+                     0.0)
+
+    bin_idx = {p: params.index(p) for p in prep["bin_spec"] if p in params}
+    models = fits[:t_idx + 1]
+    max_attempts = int(max_attempts) if max_attempts and int(max_attempts) > 0 else int(n) * 250
+
+    accepted, seen = [], set()
+    for attempt in range(1, max_attempts + 1):
+        if len(accepted) >= n:
+            break
+        a = anchor_mat[rng.integers(0, len(anchor_mat))]
+        cand = a + rng.normal(0.0, sigma, size=d)
+        # reflect once, then clip, to avoid piling everything onto the bounds
+        below = cand < lo_rng
+        above = cand > hi_rng
+        cand[below] = 2 * lo_rng[below] - cand[below]
+        cand[above] = 2 * hi_rng[above] - cand[above]
+        cand = np.minimum(np.maximum(cand, lo_rng), hi_rng)
+
+        x = cand.copy()
+        for p, j in bin_idx.items():
+            x[j] = 1.0 if cand[j] > prep["bin_spec"][p] else 0.0
+
+        ok = True
+        for fit in models:
+            fi = fit["fi"]
+            prob = fit["model"].predict_proba(x[fi].reshape(1, -1))[0, 1]
+            if not (lo - 1e-12 <= prob <= hi + 1e-12):
+                ok = False
+                break
+        if not ok:
+            continue
+        key = tuple(round(float(v), 6) for v in cand)
+        if key in seen:
+            continue
+        seen.add(key)
+        accepted.append({params[j]: float(cand[j]) for j in range(d)})
+
+    rec = target_fit["rec"]
+    meta = {
+        "lhs_only": bool(lhs_only),
+        "cumulative": bool(prep["cumulative"]),
+        "band": [float(lo), float(hi)],
+        "seed": seed,
+        "fit_seed": fit_seed,
+        "target": {"layer_index": rec["layer_index"], "name": rec["name"],
+                   "members": rec["members"], "features": rec["features"]},
+        "fitted_layers": [f["rec"]["name"] for f in fits],
+        "truncated": truncated,
+        "anchor_count": int(len(anchors)),
+        "anchor_critical_rate": float(anchor_y.mean()) if len(anchor_y) else None,
+        "requested": int(n),
+        "returned": len(accepted),
+        "attempts": int(min(attempt if accepted else max_attempts, max_attempts)),
+        "acceptance_rate": float(len(accepted) / max(1, min(attempt if accepted else max_attempts, max_attempts))),
+        "perturb": float(perturb),
+        "binarized": prep["binarized"],
+    }
+    return {"scenarios": accepted, "meta": meta}
+
+
+def atlas_resample_for_humans(plan):
+    m = plan["meta"]; t = m["target"]
+    lines = [
+        f"Atlas resample plan — target L{t['layer_index']} {t['name']} "
+        f"({', '.join(t['members'])})",
+        f"  scope: {'LHS-only baseline' if m['lhs_only'] else 'all sweeps'}"
+        + (", cumulative layers" if m["cumulative"] else ""),
+        f"  band: [{m['band'][0]:.2f}, {m['band'][1]:.2f}]   perturb: {m['perturb']:.3f}",
+        f"  anchors: {m['anchor_count']}  base critical rate: "
+        + (f"{m['anchor_critical_rate']:.1%}" if m['anchor_critical_rate'] is not None else "n/a"),
+        f"  generated: {m['returned']}/{m['requested']} accepted "
+        f"({m['acceptance_rate']:.1%} acceptance over {m['attempts']} attempts)",
+    ]
+    if m.get("truncated"):
+        lines.append(f"  [truncated] {m['truncated']}")
+    if m.get("binarized"):
+        lines.append(f"  binary (0/1) inputs: {', '.join(m['binarized'])}")
+    lines.append("  note: biased by construction — use as a targeted sweep, not as unbiased baseline data.")
+    return "\n".join(lines)
 
 def _render_single_input(ax, X, y_all, base, model, ia, rec, rng, points, binary, legend):
     """Panel for a one-input layer: P(critical) along that input, with the runs

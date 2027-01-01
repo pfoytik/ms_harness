@@ -1375,5 +1375,74 @@ def layer_atlas(config, db, lhs_only, figure, no_figure, band, no_save, cumulati
         console.print(f"[green]figure[/green] -> {result['figure']}")
 
 
+@cli.command("atlas-resample")
+@click.option("--config", required=True, help="Path to harness_config.json")
+@click.option("--db",     required=True, help="SQLite samples DB; a bare filename is looked up in db/")
+@click.option("--n",      default=200, show_default=True, type=int, help="Number of scenarios to generate")
+@click.option("--lhs-only/--all-sweeps", default=True, show_default=True,
+              help="Fit the atlas on the first LHS sweep only (unbiased baseline), or on all sweeps")
+@click.option("--cumulative/--separate", default=None,
+              help="Override boundary_atlas.cumulative. Default: config value, else separate")
+@click.option("--target", default="last", show_default=True,
+              help="Layer to resample: 'last' (deepest fitted layer), a layer number (1-based), or a layer name")
+@click.option("--band", type=(float, float), default=(0.35, 0.65), show_default=True,
+              help="Uncertainty band on P(critical) defining the zone to resample")
+@click.option("--seed", type=int, default=None, help="RNG seed for scenario generation")
+@click.option("--fit-seed", type=int, default=12345, show_default=True, help="Random seed for refitting the atlas (CV splits / model init)")
+@click.option("--perturb", default=0.08, show_default=True, type=float,
+              help="Anchor jitter as a fraction of each input's range")
+@click.option("--max-attempts", default=0, show_default=True, type=int,
+              help="Maximum proposal attempts (0 = 250x requested n)")
+@click.option("--execute", is_flag=True,
+              help="Create a new atlas_targeted sweep and run the scenarios. Default is a dry run only.")
+@click.option("--workers", default=None, type=int, help="Parallel scenario workers (default: min(16, cpu_count))")
+@click.option("--timeout", default=120, show_default=True, type=int, help="Per-scenario wall-clock limit in seconds")
+def atlas_resample(config, db, n, lhs_only, cumulative, target, band, seed, fit_seed, perturb,
+                   max_attempts, execute, workers, timeout):
+    """Sample finer scenarios from the atlas's residual uncertainty zone.
+
+    This uses the unbiased LHS baseline (by default) to find the nested boundary
+    layers and their uncertainty zones, then proposes new scenarios anchored to
+    runs that remain uncertain through the selected layer. Treat the result as a
+    biased targeted sweep: it fleshes out the finer critical-boundary region
+    found by the baseline; it is not a replacement for the unbiased baseline.
+    """
+    db = _resolve_db(db)
+    cfg = _load_config(config)
+    if not os.path.exists(db):
+        console.print("[red]DB not found.[/red] Run 'harness.py run' first.")
+        sys.exit(1)
+    store.init_db(db)
+    specs = _load_input_specs(cfg)
+    try:
+        plan = atlas_mod.plan_atlas_resample(
+            db, cfg, specs, lhs_only=lhs_only, n=n, band=band, seed=seed,
+            cumulative=cumulative, target=target, perturb=perturb,
+            max_attempts=max_attempts, fit_seed=fit_seed,
+        )
+    except atlas_mod.AtlasError as e:
+        console.print(f"[yellow]atlas-resample:[/yellow] {e}")
+        sys.exit(1)
+    console.print(atlas_mod.atlas_resample_for_humans(plan))
+    if not execute:
+        console.print("\n[dim]Dry run only — no sweep created. Re-run with --execute to write and run an atlas_targeted sweep.[/dim]")
+        return
+
+    scenarios = plan["scenarios"]
+    if not scenarios:
+        console.print("[red]No scenarios survived the uncertainty-zone filter.[/red] Try a wider --band, larger --perturb, or a coarser target layer.")
+        sys.exit(1)
+    notes = {"atlas_resample": plan["meta"], "config": str(config)}
+    sweep_id = store.create_sweep(db, "atlas_targeted", len(scenarios), notes=json.dumps(notes))
+    try:
+        n_ok = runner.run_batch(cfg, scenarios, sweep_id, db,
+                                workers=_resolve_workers(workers), timeout=timeout)
+    except runner.DBBusyError as e:
+        console.print(f"[red]{e}[/red]")
+        sys.exit(1)
+    store.complete_sweep(db, sweep_id, n_ok)
+    console.print(f"\n[green]✓ atlas-targeted sweep {sweep_id}: {n_ok}/{len(scenarios)} scenarios complete[/green]")
+
+
 if __name__ == "__main__":
     cli()

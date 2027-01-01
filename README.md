@@ -128,6 +128,7 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 | `screen` | Morris (elementary effects) screening — which inputs are worth Sobol/PRIM |
 | `boundary` | Fit the critical/non-critical decision boundary (boosted-trees classifier + interpretable logistic boundary + uncertainty band); also runs automatically at the end of `run` |
 | `layer-atlas` | Sequential layer-conditioned boundary atlas — one boundary per layer, each fit inside the prior layers' OOF uncertainty zone (see [`docs/LAYER_ATLAS.md`](docs/LAYER_ATLAS.md)) |
+| `atlas-resample` | Draft a biased targeted sweep of new scenarios inside the atlas's residual uncertainty zone (dry-run by default; `--execute` writes an `atlas_targeted` sweep) |
 | `resume` | Re-run the pending/failed scenarios of an interrupted sweep, keeping their IDs |
 | `status` | Show DB summary and latest findings |
 | `chat`   | Open AI conversation about current results |
@@ -137,6 +138,8 @@ Opens a free-form conversation with Claude about the latest analysis results, us
 The `boundary` command also fits at the end of every `run` (opt out with `--no-boundary`), stores each fit in the `boundary_models` table, and saves a decision-surface figure next to the DB as `<db-stem>.boundary.png`. See [`docs/BOUNDARY.md`](docs/BOUNDARY.md).
 
 The `layer-atlas` command fits one boundary per layer (exits → near-exit → …), each conditioned on the scenarios the prior layers cannot call, stores them in `atlas_layers`, and writes a per-layer panel figure. See [`docs/LAYER_ATLAS.md`](docs/LAYER_ATLAS.md).
+
+The `atlas-resample` command turns that residual uncertainty zone into new scenarios: it refits the atlas (LHS-only by default), anchors proposals to runs that remain undecided through the deepest fitted layer, and filters candidates through the same probability band. It is for targeted follow-up, not for replacing the unbiased LHS baseline. See [`docs/LAYER_ATLAS.md`](docs/LAYER_ATLAS.md).
 
 ### `run` options
 
